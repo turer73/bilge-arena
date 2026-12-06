@@ -40,7 +40,7 @@ describe('repo migration manifesti', () => {
 
   it('the literature seed and prior three releases retain their actual ledger pins', () => {
     const pending = repo.migrations.filter((e) => e.status === 'pending').map((e) => e.file)
-    expect(pending).toEqual([])
+    expect(pending).toEqual(['235_question_difficulty_reclassification.sql'])
     const latestApplied = repo.migrations.filter((e) => e.status !== 'pending')
     // 230 (2026-10-30), 231 (2026-11-01), 232 ve 233 (2026-11-15), 234 (2026-11-16) Supabase SQL Editor ile uygulandi: defter satiri yok, unrecorded.
     expect(latestApplied.at(-1)).toMatchObject({ file:'234_authority_publish_governed_tyt_outcomes.sql',status:'unrecorded' })

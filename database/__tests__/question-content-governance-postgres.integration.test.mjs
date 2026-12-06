@@ -1760,4 +1760,175 @@ suite('106 content governance disposable PostgreSQL acceptance', () => {
     expect(await live()).toBe(d1.revisionId)
     await client.query('DROP TRIGGER trg_sync_taxonomy_auto_question_outcomes ON public.questions')
   },30_000)
+  it('235: difficulty-only reclassification carries the @2 decision, changes nothing else and refuses bound evidence', async () => {
+    const dir=dirname(fileURLToPath(import.meta.url))
+    const sql=name=>readFileSync(join(dir,'..','migrations',name),'utf8')
+    const one=async(text,values=[])=>(await client.query(text,values)).rows[0]
+    await client.query(sql('231_revision_bound_tyt_quality_policy.sql'))
+    await client.query(sql('234_authority_publish_governed_tyt_outcomes.sql'))
+    await client.query('DROP TRIGGER IF EXISTS trg_sync_taxonomy_auto_question_outcomes ON public.questions; CREATE TRIGGER trg_sync_taxonomy_auto_question_outcomes AFTER INSERT OR UPDATE OF game,exam_ref,category,is_active ON public.questions FOR EACH ROW EXECUTE FUNCTION public.trg_sync_taxonomy_auto_question_outcomes()')
+    // 205 ve 216 bu fiksturde yok; engel sorgusunun okudugu sutunla dikis.
+    await client.query('CREATE TABLE IF NOT EXISTS public.question_revision_exam_role_candidates(revision_id uuid NOT NULL); CREATE TABLE IF NOT EXISTS public.social_discovery_pack_candidates(revision_id uuid NOT NULL)')
+    await client.query(sql('235_question_difficulty_reclassification.sql'))
+    await client.query(sql('235_question_difficulty_reclassification.sql'))
+    await client.query("INSERT INTO public.role_permissions(role_id,permission) SELECT ur.role_id,'content.prepare' FROM public.user_roles ur WHERE ur.user_id=$1 ON CONFLICT DO NOTHING",[publisher])
+    const runtimeBefore=await one('SELECT enforce_publish_gate,required_policy_version FROM public.question_validation_runtime WHERE singleton')
+    await client.query("UPDATE public.question_validation_runtime SET enforce_publish_gate=true,required_policy_version='question-quality@2' WHERE singleton")
+
+    const mathOutcome=(await one("SELECT id FROM public.curriculum_outcomes WHERE code='MAT-REG-01'")).id
+    const live=id=>one('SELECT * FROM public.questions WHERE id=$1',[id])
+    const decide=async(id,verdict='APPROVED',policy='question-quality@2',at='now()')=>client.query(`INSERT INTO public.question_validation_decisions(question_id,revision_id,content_sha256,policy_version,verdict,findings,rationale,blind_consensus_index,blind_agreement_ratio,run_id,decided_at)
+      SELECT question_id,id,content_sha256,$2,$3,'[]','fixture audit',1,1,gen_random_uuid(),${at} FROM public.question_content_revisions WHERE id=$1`,[id,policy,verdict])
+    const makeQuestion=async(text,difficulty=5)=>{
+      const created=await rpc('public.create_governed_question($1,$2::jsonb,$3)',[author,JSON.stringify({ content:{ question:text, options:['6','7','8','9','10'], answer:1, solution:'Yedi.' }, metadata:{ game:'matematik', category:'Registry', topic:'Sayilar', difficulty, examRef:'TYT' }, outcomes:[{ outcomeId:mathOutcome, weight:1, primary:true }], source:{ kind:'original', title:'TYT fixture', licenseCode:'INTERNAL' }, changeKind:'create', summary:'fixture' }),randomUUID()])
+      await decide(created.revisionId)
+      await rpc('public.publish_question_content_revision_by_authority($1,$2,$3,$4)',[publisher,created.revisionId,'fixture publish',randomUUID()])
+      return { id:created.questionId, base:created.revisionId }
+    }
+    const sha='a'.repeat(64)
+    const CALL='public.publish_question_difficulty_reclassification($1,$2,$3,$4::smallint,$5,$6,$7,$8)'
+    const args=(q,difficulty,over={})=>[over.user??publisher,q.id,over.base??q.base,difficulty,over.rubric??'difficulty-rubric@1',over.sha??sha,over.why??'uc model ortancasi 2',over.request??randomUUID()]
+    const reclassify=(q,difficulty,over)=>rpc(CALL,args(q,difficulty,over))
+    const preview=async(q,difficulty=2)=>(await rpc('public.preview_question_difficulty_reclassification($1,$2::jsonb)',[publisher,JSON.stringify([{ questionId:q.id, baseRevisionId:q.base, difficulty }])]))[0].blocker
+    const blocked=async(q,code,difficulty=2)=>{
+      expect(await preview(q,difficulty)).toBe(code)
+      let caught; try { await reclassify(q,difficulty) } catch(e){ caught=e }
+      expect(caught?.code).toBe('22023'); expect(caught?.message).toContain(`blocked: ${code}`)
+    }
+
+    // Basarili yol: kapi acikken yalniz zorluk, XP tabani ve revizyon degisir.
+    const a=await makeQuestion('3 + 4 kac eder? (A)')
+    const before=await live(a.id)
+    expect(await preview(a)).toBeNull()
+    const request=randomUUID()
+    const [first,replay]=await concurrentReplay(CALL,args(a,2,{ request }))
+    expect(first).toMatchObject({ questionId:a.id, oldDifficulty:5, newDifficulty:2, status:'published', replayed:false })
+    expect(replay).toMatchObject({ revisionId:first.revisionId, replayed:true })
+    await err(()=>reclassify(a,3,{ request }),'22023')
+    const after=await live(a.id)
+    const volatileKeys=['difficulty','base_points','published_revision_id','updated_at']
+    const rest=row=>Object.fromEntries(Object.entries(row).filter(([key])=>!volatileKeys.includes(key)))
+    expect(rest(after)).toEqual(rest(before))
+    expect(after).toMatchObject({ difficulty:2, published_revision_id:first.revisionId })
+    const pair=(await client.query('SELECT * FROM public.question_content_revisions WHERE id=ANY($1) ORDER BY revision_no',[[a.base,first.revisionId]])).rows
+    const revisionRest=({ game,category,subcategory,topic,level_tag,exam_ref,is_boss,content,content_sha256 })=>({ game,category,subcategory,topic,level_tag,exam_ref,is_boss,content,content_sha256 })
+    expect(revisionRest(pair[1])).toEqual(revisionRest(pair[0]))
+    expect(pair.map(row=>[row.status,row.difficulty])).toEqual([['superseded',5],['published',2]])
+    expect((await client.query('SELECT outcome_id,is_primary FROM public.question_outcomes WHERE question_id=$1',[a.id])).rows).toEqual([{ outcome_id:mathOutcome, is_primary:true }])
+    const decision=await one('SELECT * FROM public.question_validation_decisions WHERE revision_id=$1',[first.revisionId])
+    const origin=await one('SELECT * FROM public.question_validation_decisions WHERE revision_id=$1',[a.base])
+    expect(decision).toMatchObject({ verdict:'APPROVED', policy_version:'question-quality@2', run_id:origin.run_id })
+    expect(decision.rationale).toContain(`Carried over from revision ${a.base}`)
+    expect(decision.rationale).toContain('does not validate difficulty')
+    expect(await one('SELECT base_revision_id,old_difficulty,new_difficulty,rubric_version,grading_sha256,published_by FROM public.question_difficulty_reclassifications WHERE revision_id=$1',[first.revisionId]))
+      .toEqual({ base_revision_id:a.base, old_difficulty:5, new_difficulty:2, rubric_version:'difficulty-rubric@1', grading_sha256:sha, published_by:publisher })
+    for(const statement of ['UPDATE public.question_difficulty_reclassifications SET new_difficulty=3','DELETE FROM public.question_difficulty_reclassifications']) await err(()=>client.query(statement),'42501')
+    // Geri alma ayni yoldan ters yonde calisir.
+    const undone=await reclassify({ id:a.id, base:first.revisionId },5)
+    expect(await live(a.id)).toMatchObject({ difficulty:5, published_revision_id:undone.revisionId })
+
+    // Yetki ve bicim.
+    const b=await makeQuestion('3 + 4 kac eder? (B)')
+    await err(()=>reclassify(b,2,{ user:reviewer1 }),'42501')
+    await err(()=>reclassify(b,2,{ user:legacyLearner }),'42501')
+    await err(()=>rpc('public.preview_question_difficulty_reclassification($1,$2::jsonb)',[legacyLearner,'[{}]']),'42501')
+    await err(()=>rpc('public.preview_question_difficulty_reclassification($1,$2::jsonb)',[publisher,'[]']),'22023')
+    await err(()=>rpc('public.preview_question_difficulty_reclassification($1,$2::jsonb)',[publisher,JSON.stringify([{ questionId:'x', baseRevisionId:b.base, difficulty:2 }])]),'22023')
+    for(const over of [{ rubric:'v1' },{ sha:'x' },{ why:' ' },{ why:'x'.repeat(801) }]) await err(()=>reclassify(b,2,over),'22023')
+    // En uzun gecerli gerekce 233'un 1000 karakter sinirina takilmaz; islem geri alinir.
+    await client.query('BEGIN'); await client.query(`SELECT ${CALL}`,args(b,2,{ why:'x'.repeat(800) })); await client.query('ROLLBACK')
+
+    // Engeller: onizleme ve yayin ayni kodu verir, hicbir satir yazilmaz.
+    const counts=()=>one(`SELECT (SELECT count(*)::int FROM public.question_content_revisions) r,(SELECT count(*)::int FROM public.question_difficulty_reclassifications) l,
+      (SELECT count(*)::int FROM public.question_validation_decisions) d,(SELECT count(*)::int FROM public.question_revision_authority_publishes) a`)
+    const stable=await counts()
+    await blocked(b,'same_difficulty',5)
+    await blocked(b,'invalid_difficulty',6)
+    await blocked({ id:randomUUID(), base:b.base },'unknown_question')
+    await blocked({ id:b.id, base:a.base },'stale_base')
+    const temporarily=async(change,code)=>{
+      await client.query('BEGIN')
+      try {
+        for(const [text,values] of change) await client.query(text,values)
+        expect((await one('SELECT public.question_difficulty_reclassification_blocker($1,$2,2::smallint) v',[b.id,b.base])).v).toBe(code)
+        await err(()=>client.query(`SELECT ${CALL}`,args(b,2)),'22023')
+      } finally { await client.query('ROLLBACK') }
+    }
+    const write=(text)=>[['SELECT public.content_governance_authorize_question_write($1,$2)',[b.id,'publish']],[text,[b.id]],['SELECT public.content_governance_clear_question_write($1)',[b.id]]]
+    await temporarily(write('UPDATE public.questions SET is_active=false WHERE id=$1'),'inactive')
+    await temporarily(write("UPDATE public.questions SET topic='Baska' WHERE id=$1"),'live_revision_drift')
+    await temporarily([['UPDATE public.question_outcomes SET weight=0.5 WHERE question_id=$1',[b.id]]],'outcome_mapping_drift')
+    await temporarily([['ALTER TABLE public.question_revision_outcomes DISABLE TRIGGER USER',[]],['DELETE FROM public.question_revision_outcomes WHERE revision_id=$1',[b.base]],['DELETE FROM public.question_outcomes WHERE question_id=$1',[b.id]]],'evidence_incomplete')
+    await temporarily([['ALTER TABLE public.question_content_revisions DISABLE TRIGGER USER',[]],["UPDATE public.question_content_revisions SET content_sha256=repeat('f',64) WHERE id=$1",[b.base]]],'content_hash_mismatch')
+    // Eski soru: revizyonda esleme yok, canlida var. Yol acik, canli esleme aynen kalir; karar ozeti eski serilestirmeden farkli olabilir.
+    await client.query('BEGIN')
+    try {
+      await client.query('ALTER TABLE public.question_revision_outcomes DISABLE TRIGGER USER')
+      await client.query('DELETE FROM public.question_revision_outcomes WHERE revision_id=$1',[b.base])
+      await client.query('ALTER TABLE public.question_revision_outcomes ENABLE TRIGGER USER')
+      await client.query("UPDATE public.question_validation_decisions SET content_sha256=repeat('e',64) WHERE revision_id=$1",[b.base])
+      const mapping=async()=>(await client.query('SELECT outcome_id,weight,is_primary FROM public.question_outcomes WHERE question_id=$1',[b.id])).rows
+      const mapped=await mapping(); expect(mapped).toHaveLength(1)
+      expect((await one(`SELECT ${CALL} AS result`,args(b,2))).result).toMatchObject({ newDifficulty:2 })
+      expect(await mapping()).toEqual(mapped)
+    } finally { await client.query('ROLLBACK') }
+    await temporarily([["INSERT INTO public.question_revision_approvals(revision_id,stage,reviewer_id,decision,rationale) VALUES($1,1,$2,'approved','ok')",[b.base,reviewer1]]],'revision_bound_acceptance')
+    await temporarily([['INSERT INTO public.question_revision_exam_role_candidates(revision_id) VALUES($1)',[b.base]]],'revision_bound_acceptance')
+    await temporarily([['INSERT INTO public.social_discovery_pack_candidates(revision_id) VALUES($1)',[b.base]]],'revision_bound_acceptance')
+    await temporarily([["UPDATE public.question_validation_decisions SET verdict='NEEDS_REVIEW' WHERE revision_id=$1",[b.base]]],'quality_not_approved')
+    await temporarily([['DELETE FROM public.question_validation_decisions WHERE revision_id=$1',[b.base]]],'quality_not_approved')
+    // Baglantisiz @5 karari: 231 cozucusu NULL doner, eski @2 onayi kullanilamaz.
+    await temporarily([["INSERT INTO public.question_validation_decisions(question_id,revision_id,content_sha256,policy_version,verdict,findings,rationale,run_id,decided_at) SELECT question_id,id,content_sha256,'question-quality@5','APPROVED','[]','x',gen_random_uuid(),now() FROM public.question_content_revisions WHERE id=$1",[b.base]]],'revision_bound_policy')
+    const draft=await rpc('public.create_question_content_revision($1,$2,$3,$4::jsonb,$5)',[author,b.id,b.base,JSON.stringify({ content:{ question:'3 + 4 kac eder? (B2)', options:['6','7','8','9','10'], answer:1, solution:'Yedi.' }, metadata:{ game:'matematik', category:'Registry', difficulty:5, examRef:'TYT' }, outcomes:[{ outcomeId:mathOutcome, weight:1, primary:true }], source:{ kind:'original', title:'TYT fixture', licenseCode:'INTERNAL' }, changeKind:'edit', summary:'open' }),randomUUID()])
+    await blocked(b,'open_draft')
+    await rpc('public.withdraw_question_content_revision($1,$2,$3,$4)',[author,draft.revisionId,'fixture',randomUUID()])
+    expect(await counts()).toEqual({ ...stable, r:stable.r+1 })
+    await blocked({ id:question, base:(await live(question)).published_revision_id },'out_of_scope')
+
+    // Es zamanlilik: farkli sorular kilitlenme uretmez; ayni sorunun ikinci istegi bayat tabanla reddedilir.
+    const c=await makeQuestion('3 + 4 kac eder? (C)')
+    const left=new pg.Client({ connectionString:url }),right=new pg.Client({ connectionString:url })
+    await Promise.all([left.connect(),right.connect()])
+    try {
+      await Promise.all([left.query('SET ROLE service_role'),right.query('SET ROLE service_role')])
+      const pid=(await right.query('SELECT pg_backend_pid() pid')).rows[0].pid
+      const waits=async()=>{ for(let i=0;i<100;i+=1){ if((await one('SELECT cardinality(pg_blocking_pids($1)) n',[pid])).n>0) return true; await new Promise(done=>setTimeout(done,20)) } return false }
+      await left.query('BEGIN')
+      await left.query(`SELECT ${CALL}`,args(b,3))
+      const other=right.query(`SELECT ${CALL} AS result`,args(c,1))
+      expect(await waits()).toBe(true)
+      await left.query('COMMIT')
+      expect((await other).rows[0].result).toMatchObject({ newDifficulty:1 })
+      const fresh=(await live(c.id)).published_revision_id
+      await left.query('BEGIN')
+      await left.query(`SELECT ${CALL}`,args({ id:c.id, base:fresh },2))
+      const loser=right.query(`SELECT ${CALL}`,args({ id:c.id, base:fresh },3)).then(()=>null,error=>error)
+      expect(await waits()).toBe(true)
+      await left.query('COMMIT')
+      expect((await loser)?.message).toContain('stale_base')
+      expect((await live(c.id)).difficulty).toBe(2)
+      // Asil yaris: iki islem de ayni anda baslar.
+      const d=await makeQuestion('3 + 4 kac eder? (D)'),e=await makeQuestion('3 + 4 kac eder? (E)')
+      const race=await Promise.allSettled([left.query(`SELECT ${CALL}`,args(d,1)),right.query(`SELECT ${CALL}`,args(e,1))])
+      expect(race.map(result=>result.status)).toEqual(['fulfilled','fulfilled'])
+    } finally { await Promise.allSettled([left.query('ROLLBACK'),right.query('ROLLBACK')]); await Promise.all([left.end(),right.end()]) }
+
+    // Yetkiler.
+    const publishFn='public.publish_question_difficulty_reclassification(uuid,uuid,uuid,smallint,text,text,text,uuid)'
+    const can=async(role,fn)=>(await one("SELECT has_function_privilege($1,$2,'EXECUTE') v",[role,fn])).v
+    for(const role of ['anon','authenticated']) for(const fn of [publishFn,'public.preview_question_difficulty_reclassification(uuid,jsonb)']) expect(await can(role,fn)).toBe(false)
+    expect(await can('service_role',publishFn)).toBe(true)
+    expect(await can('service_role','public.question_difficulty_reclassification_blocker(uuid,uuid,smallint)')).toBe(false)
+    for(const role of ['anon','authenticated','service_role']) expect((await one("SELECT has_table_privilege($1,'public.question_difficulty_reclassifications','SELECT,INSERT,UPDATE,DELETE') v",[role])).v).toBe(false)
+
+    // Rollback yolu kapatir, kaydi ve yayimlanmis seviyeyi korur.
+    const ledger=(await one('SELECT count(*)::int n FROM public.question_difficulty_reclassifications')).n
+    await client.query(readFileSync(join(dir,'..','rollback','235_question_difficulty_reclassification.sql'),'utf8'))
+    expect((await one('SELECT to_regprocedure($1) fn',[publishFn])).fn).toBeNull()
+    expect((await one('SELECT count(*)::int n FROM public.question_difficulty_reclassifications')).n).toBe(ledger)
+    expect((await live(c.id)).difficulty).toBe(2)
+    await client.query(sql('235_question_difficulty_reclassification.sql'))
+    await client.query('UPDATE public.question_validation_runtime SET enforce_publish_gate=$1,required_policy_version=$2 WHERE singleton',[runtimeBefore.enforce_publish_gate,runtimeBefore.required_policy_version])
+    await client.query('DROP TRIGGER trg_sync_taxonomy_auto_question_outcomes ON public.questions')
+  },60_000)
 })

@@ -1,6 +1,6 @@
 # TYT zorluk düzeltmesini canlıya uygulama planı
 
-Durum: **öneri.** Bu belge uygulama onayı değildir. Canlı şema değişikliği, zorluk güncellemesi, soru emekliliği ve yayın ayrı ayrı kullanıcı onayı ister. B ve D aşamaları için ayrı teknik tasarım ve ayrı PR gerekir; burada yalnız sınırları yazılıdır.
+Durum: **öneri.** Bu belge uygulama onayı değildir. Canlı şema değişikliği, zorluk güncellemesi, soru emekliliği ve yayın ayrı ayrı kullanıcı onayı ister. B canlıdadır. D'nin kodu hazırdır ama canlıya uygulanmamıştır.
 
 Girdiler: [ölçüt](tyt-difficulty-rubric.md), [derecelendirme raporu](tyt-difficulty-regrade-20261206.md) ve depo dışındaki soru bazlı liste (`derecelendirme-631.csv`; `soru_id`, `eski_seviye`, `onerilen_seviye`, `kapsam`, `tekrar_grubu`, `gerekce` sütunları).
 
@@ -38,7 +38,7 @@ Terimler:
 | Kapsamı sınırda | 40 | Konu uzmanı kararı |
 | Kapsam dışı | 65 | Emeklilik veya sınav değişikliği kararı |
 
-587'nin 171'i sosyal sorusudur. Migration 230 onaylı TYT sosyal revizyonlarını dışarıda bırakıyor, çünkü metin değiştiriyor. Yalnız zorluk değişince bu gerekçe kendiliğinden geçerli olmaz; ancak sınav rolü ve kaynak kabulleri revizyona bağlı olabilir. D tasarımı kaç sosyal sorunun böyle bir kabul taşıdığını saymalı ve kuralı buna göre seçmelidir.
+587'nin 171'i sosyal sorusudur. Kaçının revizyona bağlı bir insan kabulü taşıdığı, migration 235 uygulandıktan sonra önizlemeyle ölçülür.
 
 Bu sayılar uygulama günü yeniden okunur.
 
@@ -60,7 +60,7 @@ Bu yüzden sıra: **önce boş seviye davranışı, sonra toplu indirme.** Zor s
 - Aynı öğrencilere, seviyesi 4-5'ten 1-2'ye inecek 10 sorudan oluşan karışık bir liste de gösterilir. Çoğunluğun 3 veya üstü verdiği soru indirme listesinden çıkarılıp yeniden incelenir.
 - Beş kişi soru bazında istatistik için yetmez; bu aşama kaba yanlışları yakalar.
 
-### B. Boş seviye davranışı (kod, ayrı tasarım ve PR)
+### B. Boş seviye davranışı (PR #768 ile canlıda)
 
 - Ders, sınav ve seviye başına aktif, tekrarsız soru sayısı tek bir sunucu fonksiyonundan okunur ve önbelleklenir. Seviye seçicisi ile `/api/profile/difficulty` aynı fonksiyonu kullanır. Bugünkü profil ucu sınav bilgisini almıyor; sözleşmesi değişecektir.
 - Eşik altındaki seviye "hazırlanıyor" olarak görünür ve seçilemez. Başlangıç önerisi 30 sorudur; bu, 10 soruluk üç tekrarsız tur demektir ve ürün kararıdır.
@@ -73,24 +73,48 @@ Bu yüzden sıra: **önce boş seviye davranışı, sonra toplu indirme.** Zor s
 - Yeni soruların metni ve anahtarı bu depoya yazılmaz.
 - Öncelik matematik ve fendir. 20 soruluk pilotun üretim, düzeltme ve denetim süresi ölçülmeden 240 soru için tarih verilmez.
 
-### D. Yalnız zorluğu değiştiren dar yayın yolu (sıradaki boş migration numarası, ayrı tasarım, PR ve onay)
+### D. Yalnız zorluğu değiştiren dar yayın yolu (hazır, canlıya uygulanmadı)
 
-İçerik değişmediği için yeni içerik denetimi gerekmez. Öneri, [migration 230](../../database/migrations/230_question_minor_text_correction.sql) kalıbını izleyen `publish_question_difficulty_reclassification` fonksiyonudur.
+Dosyalar: [migration 235](../../database/migrations/235_question_difficulty_reclassification.sql), geri alma `database/rollback/235_question_difficulty_reclassification.sql`, toplu uygulama betiği `database/reclassify-question-difficulty.mjs`.
 
-Karar devralmanın dayanağı: `@2` denetimini tanımlayan sürümde (`679a3d64`) ve bugünkü kodda denetçi istemleri, kör görünüm ve karar kodu `difficulty` alanını hiç kullanmıyor. Yani `@2` onayı zorluk hakkında bir şey söylemez ve zorluk değişince geçersizleşmez. Devralınan karar da zorluğun onaylandığı anlamına gelmez; zorluğun dayanağı ayrı derecelendirme kaydıdır.
+Karar devralmanın dayanağı: `@2` denetimini tanımlayan sürümde (`679a3d64`) ve bugünkü kodda denetçi istemleri, kör görünüm ve karar kodu `difficulty` alanını hiç kullanmıyor. Yani `@2` onayı zorluk değişince geçersizleşmez. Devralınan karar zorluğu onaylamaz; zorluğun dayanağı `question_difficulty_reclassifications` kaydıdır.
 
-Fonksiyonun koşulları:
+`publish_question_difficulty_reclassification` nasıl çalışır:
 
-- `content.prepare` ve `content.publish` yetkisi, `request_id` ile tekrar güvenliği, 230 ile aynı kilit sırası.
-- Taban revizyon canlı revizyonla aynı, soru aktif ve sınavı TYT.
-- İstemciden yalnız soru, taban revizyon, yeni `difficulty`, gerekçe ve istek kimliği alınır. İçerik, `content_sha256`, `game`, `category`, `subcategory`, `topic`, `exam_ref`, `level_tag`, `is_boss`, kaynak ve kazanım kayıtları tabandan kopyalanır.
-- `question_revision_validation_policy(taban)` sonucu `question-quality@2` olmalı. Bu denetim, bağlantısı olan ve bağlantısı olmadan `@5` kararı taşıyan revizyonları birlikte dışlar. En yeni `@2` kararı APPROVED değilse veya karar yoksa istek reddedilir.
-- `questions` güncellenmeden önce yeni revizyon için `question_validation_decisions` tablosuna devralınmış APPROVED satırı yazılır; yoksa yayın tetikleyicisi işlemi durdurur. `rationale` taban revizyonu ve "yalnız zorluk değişti" bilgisini taşır.
-- `questions` üzerinde hem `difficulty` hem `published_revision_id` güncellenir. 230 yalnız içeriği güncellediği için bu satır oradan kopyalanamaz.
-- Ölçüt sürümü, eski ve yeni `difficulty`, gerekçe ve derecelendirme listesinin SHA-256 özeti RLS ile kapalı, salt-ekleme bir tabloya yazılır.
-- Ortak tetikleyiciler yeniden tanımlanmaz. Zorunlu olursa başlangıç noktası canlıdaki güncel tanımdır, 230 dosyası değil.
+1. `content.prepare` ve `content.publish` yetkisi ile `request_id` denetlenir. İstemci yalnız yeni zorluğu, ölçüt sürümünü, liste özetini ve gerekçeyi verir.
+2. Engel denetimi yapılır. `preview_question_difficulty_reclassification` aynı denetimi yazmadan çalıştırır.
+3. Yeni revizyon açılır; içerik, diğer metadata ve kaynak tabandan, kazanım eşlemesi canlı tablodan kopyalanır. `@2` kararı devralınır ve sınıflama kaydı yazılır.
+4. Yayını 233'teki tek yetkili fonksiyon yapar. Ayrı bir yayın gövdesi yoktur; bayatlık, kaynak, kazanım, müfredat ve 234 denetimleri aynen geçerlidir.
 
-Gerekli testler: zorluk dışında alan değiştirme denemesi, aynı seviyeyi gönderme, bayat taban, `@2` onayından sonra gelen NEEDS_REVIEW, bağlantılı ve bağlantısız `@5` kararı, aynı isteğin tekrarı, iki eşzamanlı istek, yetkisiz rol ve geri alma.
+| Engel | Anlamı |
+| --- | --- |
+| `stale_base`, `inactive`, `unknown_question`, `out_of_scope` | Taban canlı değil, soru pasif veya TYT'nin dört dersinden değil |
+| `live_revision_drift` | Canlı satır revizyondan farklı; yayın zorluk dışında bir alanı da değiştirirdi |
+| `content_hash_mismatch`, `outcome_mapping_drift` | Taban özeti içerikle uyuşmuyor ya da revizyondaki kazanım eşlemesi canlıdan farklı |
+| `open_draft` | Soruda açık taslak var; yayın onu bayatlatırdı |
+| `revision_bound_acceptance` | Taban revizyonda aşama onayı, kaynak incelemesi veya istisnası, sınav rolü adayı ya da keşif paketi kaydı var |
+| `revision_bound_policy` | `@5` bağlantısı veya bağlantısız `@5` kararı var |
+| `quality_not_approved`, `evidence_incomplete` | `@2` kararı onaylı değil ya da kaynak veya kazanım eksik |
+
+Sosyal dersi topluca dışlanmaz. Revizyona bağlı bir insan kabulü varsa ders ne olursa olsun yol kapanır.
+
+Testler gerçek PostgreSQL üzerinde kapı açıkken koşar: yalnız zorluğun değiştiği, engeller, yetkiler, tekrar, ters yönde geri alma, iki farklı soruda eşzamanlı istek ve aynı soruda yarış.
+
+### E-0. Migration'ı uygulama
+
+1. PR birleşmiş ve CI yeşil olmalı. Canlı şema değişikliği için ayrı kullanıcı onayı alınır.
+2. Uygulamadan önce canlı fonksiyon parmak izi okunur ve `production-functions.txt` ile karşılaştırılır.
+3. Migration uygulanır; dört yeni fonksiyon, tablo, RLS ve yetkiler doğrulanır. Soru satırlarının sayısı ve zorluk dağılımı değişmemiş olmalıdır.
+4. Manifest `pending` durumundan çıkarılır ve parmak izi dosyası güncellenir.
+5. Betik dört ders için kuru çalıştırılır. Engel dağılımı kullanıcıya gösterilmeden `--apply` kullanılmaz.
+
+6 Aralık kuru çalışmasında (migration canlıda yokken) kapsam içi ve tekrarsız 393 aday canlı etiketle eşleşti: matematik 105, Türkçe 111, fen 94, sosyal 83.
+
+Aynı gün salt okumayla ölçülen erişim:
+
+- **Matematik, Türkçe, fen (310):** hepsinin canlı kazanım eşlemesi var; aşama onayı engeli yok. 283'ünün en yeni `@2` kararı onaylı (matematik 100, Türkçe 99, fen 84) ve dar yolun üst sınırı budur; 27'si NEEDS_REVIEW. Açık taslak gibi öteki engeller önizlemede ölçülecek.
+- **Sosyal (83):** 79'unda kazanım eşlemesi hiç yok, 4'ünde aşama onayı var. Dar yol bugün hiçbirini değiştiremez; önce kazanım eşlemesi gerekir.
+- 393 adayın 284'ünde revizyon eşlemesi boştur. Eşleme bu yüzden canlı tablodan alınır.
 
 ### E. Toplu uygulama
 
