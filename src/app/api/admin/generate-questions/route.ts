@@ -6,6 +6,7 @@ import {
   createTdkGuard,
   validateGeneratedQuestionContent,
 } from '@/lib/admin/question-content-guard.mjs'
+import { buildDifficultyPrompt, parseDifficulty } from '@/lib/admin/question-difficulty-rubric.mjs'
 import { createClient } from '@/lib/supabase/server'
 import { createServiceRoleClient } from '@/lib/supabase/service-role'
 import { checkPermission } from '@/lib/supabase/admin'
@@ -164,7 +165,13 @@ const CEFR_GUIDANCE: Record<string, string> = {
   C2: 'C2 — Usta Düzey (Ana Dili Yetkinliği): native-level deyimsel kullanım, karmaşık yapılar, soyut konular',
 }
 
-function buildSystemPrompt(game: string, category: string, levelTag: string | null): string {
+function buildSystemPrompt(
+  game: string,
+  category: string,
+  levelTag: string | null,
+  difficulty: number,
+  examRef: string | null,
+): string {
   const isEnglish = game === 'wordquest'
   const categoryLabel = CATEGORY_LABELS[category] || category
   const topics = TOPIC_MAP[game]?.[category] || []
@@ -187,6 +194,8 @@ function buildSystemPrompt(game: string, category: string, levelTag: string | nu
     .replace(/\{categoryLabel\}/g, categoryLabel)
     .replace(/\{langRule\}/g, langRule)
     .replace(/\{topicList\}/g, topicList) + QUALITY_RULES + buildSubjectPromptAppendix(game)
+    // Zorluk ölçütü en sonda: env şablonu ne derse desin hedef seviye ve tavan kuralları geçerli.
+    + buildDifficultyPrompt({ game, difficulty, examRef })
 }
 
 type GeneratedQuestion = { question: string; options: string[]; answer: number; solution: string; topic?: string }
@@ -217,10 +226,21 @@ export async function POST(req: Request) {
     )
   }
 
-  const { game: rawGame, category: rawCategory, difficulty, count = 5, topic, level_tag, outcomeId, requestId } = await req.json()
+  const { game: rawGame, category: rawCategory, difficulty: rawDifficulty, count = 5, topic, level_tag, outcomeId, requestId } = await req.json()
 
-  if (!rawGame || !rawCategory || !difficulty || !GAME_SLUGS.includes(rawGame as GameSlug)) {
+  if (!rawGame || !rawCategory || !rawDifficulty || !GAME_SLUGS.includes(rawGame as GameSlug)) {
     return NextResponse.json({ error: 'game, category, difficulty gerekli' }, { status: 400 })
+  }
+  // Ölçüt yalnız 1-5 için tanımlı; aralık dışı değer ölçütsüz istem üretmesin.
+  const difficulty = parseDifficulty(rawDifficulty)
+  if (!difficulty) {
+    return NextResponse.json({ error: 'Geçersiz zorluk: 1-5 arası tam sayı olmalı' }, { status: 400 })
+  }
+  // Zorluk 5 için 5 soru 144 sn ve ~19k çıktı token'ı tuttu (2026-12-06); daha büyük istek
+  // rota süresine veya token sınırına takılıp ücretli yanıtı boşa harcar.
+  const maxCount = rawGame !== 'wordquest' && difficulty >= 4 ? 5 : 10
+  if (!Number.isInteger(count) || count < 1 || count > maxCount) {
+    return NextResponse.json({ error: `Tek istekte 1-${maxCount} soru üretilebilir` }, { status: 400 })
   }
   const game = rawGame as GameSlug
   const category = normalizeCategoryForExam(game, null, rawCategory)
@@ -258,11 +278,30 @@ export async function POST(req: Request) {
   // Bu iki okuma try/catch icinde oldugundan cookie client'ta kalsalardi hata
   // vermeden sessizce bosalirlardi (few-shot ve duplicate kontrolu olurdu).
   const questionReader = createServiceRoleClient()
+
+  // Müfredat sınırı kazanımın sınavına bağlıdır (TYT kuralı LGS/AYT istemine girmez).
+  // Kazanım okunamazsa sınırsız istem göndermek yerine model çağrısından önce durulur.
+  const { data: outcome, error: outcomeError } = await questionReader
+    .from('curriculum_outcomes')
+    .select('exam_ref')
+    .eq('id', outcomeId)
+    .maybeSingle()
+  if (outcomeError) {
+    return NextResponse.json({ error: 'Kazanım bilgisi okunamadı, yeniden deneyin' }, { status: 503 })
+  }
+  if (!outcome) {
+    return NextResponse.json({ error: 'Kazanım bulunamadı' }, { status: 400 })
+  }
+  const examRef = outcome.exam_ref
+
+  // Bankadaki 4-5 etiketli soruların çoğu gerçekte 1-3 düzeyinde (docs/quality/tyt-difficulty-regrade-20261206.md).
+  // Bu örnekler zor soru istenirken modeli kolay kalıba çektiğinden 4-5'te kullanılmaz.
+  const useBankExamples = game === 'wordquest' || difficulty <= 3
   let fewShotText = ''
   try {
     let query = questionReader.from('questions').select('content').eq('game', game).eq('category', category).eq('is_active', true).limit(3)
     if (topic) query = query.eq('topic', topic)
-    const { data: examples } = await query
+    const { data: examples } = useBankExamples ? await query : { data: null }
     if (examples && examples.length > 0) {
       const formatted = examples.map((e, i) => {
         const c = e.content as { question?: string; sentence?: string; options?: string[]; answer?: number; solution?: string }
@@ -304,7 +343,7 @@ Kategori: ${category}${topicLine}
 Zorluk: ${difficulty}/5
 Soru sayisi: ${count}${fewShotText}`
 
-  const systemPromptText = buildSystemPrompt(game, category, effectiveLevelTag)
+  const systemPromptText = buildSystemPrompt(game, category, effectiveLevelTag, difficulty, examRef)
 
   try {
     const aiRes = await fetch(GEMINI_API_URL, {
@@ -315,7 +354,9 @@ Soru sayisi: ${count}${fewShotText}`
         contents: [{ parts: [{ text: userPrompt }] }],
         generationConfig: {
           temperature: 0.8,
-          maxOutputTokens: 4096,
+          // Düşünme token'ları bu sınırdan düşer. 2026-12-06 ölçümü (5 soru, zorluk 5):
+          // 4096'da düşünme 3,9k tükettiği için yanıt yarıda kesildi; tam yanıt 11-19k kullandı.
+          maxOutputTokens: 32768,
           responseMimeType: 'application/json',
         },
       }),
@@ -435,7 +476,7 @@ Soru sayisi: ${count}${fewShotText}`
       game,
       category,
       topic: q.topic || topic || null,
-      difficulty: Number(difficulty),
+      difficulty,
       level_tag: effectiveLevelTag,
       content: {
         question: q.question,
