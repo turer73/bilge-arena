@@ -136,6 +136,24 @@ describe('Lobby', () => {
     expect(onSelectDifficulty).toHaveBeenCalledWith(2)
   })
 
+  it('yeterli sorusu olmayan seviyeyi hazırlanıyor gösterir ve seçtirmez', () => {
+    const onSelectDifficulty = vi.fn()
+    render(<Lobby {...baseProps} onSelectDifficulty={onSelectDifficulty} openLevels={[1, 2, 3]} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Soru ayarları/ }))
+    const expert = screen.getByRole('button', { name: 'Uzman · hazırlanıyor' })
+    expect(expert).toBeDisabled()
+    fireEvent.click(expert)
+    expect(onSelectDifficulty).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Zor' })).toBeEnabled()
+  })
+
+  it('müsaitlik bilinmiyorsa hiçbir seviyeyi kapatmaz', () => {
+    render(<Lobby {...baseProps} openLevels={null} />)
+    fireEvent.click(screen.getByRole('button', { name: /Soru ayarları/ }))
+    expect(screen.getByRole('button', { name: 'Uzman' })).toBeEnabled()
+  })
+
   it('normal durumda oyunu başlatır', () => {
     const onStart = vi.fn()
     render(<Lobby {...baseProps} onStart={onStart} />)

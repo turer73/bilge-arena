@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { mockGetUser, mockChain, mockChainWithCategory } = vi.hoisted(() => ({
+const { mockGetUser, mockChain, mockChainWithCategory, mockOpenLevels } = vi.hoisted(() => ({
+  mockOpenLevels: vi.fn(),
   mockGetUser: vi.fn(),
   mockChain: vi.fn(),
   mockChainWithCategory: vi.fn(),
@@ -38,6 +39,11 @@ vi.mock('@/lib/utils/rate-limit', () => ({
   })),
 }))
 
+vi.mock('@/lib/questions/level-availability', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/questions/level-availability')>()),
+  getOpenLevels: mockOpenLevels,
+}))
+
 import { GET } from '../route'
 
 function makeRequest(params: Record<string, string> = {}) {
@@ -49,7 +55,10 @@ function makeRequest(params: Record<string, string> = {}) {
 }
 
 describe('GET /api/profile/difficulty', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockOpenLevels.mockResolvedValue([1, 2, 3, 4, 5])
+  })
 
   it('returns 401 if not authenticated', async () => {
     mockGetUser.mockResolvedValue({ data: { user: null } })
@@ -133,5 +142,34 @@ describe('GET /api/profile/difficulty', () => {
     mockChain.mockReturnValue({ data: [], error: null })
     const res = await GET(makeRequest({ game: 'matematik' }) as never)
     expect(res.headers.get('Cache-Control')).toBe('no-store')
+  })
+
+  describe('açık seviye sınırı', () => {
+    beforeEach(() => {
+      mockGetUser.mockResolvedValue({ data: { user: { id: 'u1' } } })
+      mockChain.mockReturnValue({ data: [{ questions_seen: 20, correct: 18 }], error: null })
+    })
+
+    it.each([
+      [[1, 2, 3], 3],
+      [[2], 2],
+      [[], null],
+    ])('hedef 5 iken açık seviyeler %j ise öneri %s', async (levels, expected) => {
+      mockOpenLevels.mockResolvedValue(levels)
+      const res = await GET(makeRequest({ game: 'matematik', examRef: 'LGS' }) as never)
+      expect((await res.json()).difficulty).toBe(expected)
+      expect(mockOpenLevels.mock.calls[0][2]).toMatchObject({ examRef: 'LGS', category: null })
+    })
+
+    it('havuz okunamazsa karma seçime bırakır', async () => {
+      mockOpenLevels.mockRejectedValue(new Error('x'))
+      const res = await GET(makeRequest({ game: 'matematik' }) as never)
+      expect(res.status).toBe(200)
+      expect((await res.json()).difficulty).toBeNull()
+    })
+
+    it('geçersiz sınav kapsamını reddeder', async () => {
+      expect((await GET(makeRequest({ game: 'matematik', examRef: 'XYZ' }) as never)).status).toBe(400)
+    })
   })
 })

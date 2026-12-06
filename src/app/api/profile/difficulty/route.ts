@@ -4,6 +4,8 @@ import { createServiceRoleClient } from '@/lib/supabase/service-role'
 import { createRateLimiter } from '@/lib/utils/rate-limit'
 import { getClientIp } from '@/lib/utils/client-ip'
 import { GAME_SLUGS } from '@/lib/constants/games'
+import { parseLevelScope } from '@/lib/questions/level-scope'
+import { getOpenLevels, highestOpenLevel } from '@/lib/questions/level-availability'
 
 const ipLimiter = createRateLimiter('profile-difficulty-ip', 120, 60_000)
 const userLimiter = createRateLimiter('profile-difficulty-user', 60, 60_000)
@@ -11,7 +13,7 @@ const userLimiter = createRateLimiter('profile-difficulty-user', 60, 60_000)
 const VALID_GAMES = new Set(GAME_SLUGS)
 
 /**
- * GET /api/profile/difficulty?game=X&category=Y
+ * GET /api/profile/difficulty?game=X&category=Y&examRef=TYT
  *
  * Auth'lu kullanicinin user_topic_progress'inden oyun/kategori bazli ortalama
  * basari hesaplayip onerilen zorluk seviyesini doner.
@@ -26,6 +28,8 @@ const VALID_GAMES = new Set(GAME_SLUGS)
  * Basari -> Zorluk:
  *   %0-30 -> 1, %30-50 -> 2, %50-70 -> 3, %70-85 -> 4, %85+ -> 5
  *   < 10 soru gorulmusse null (varsayilan zorluk kullanilsin)
+ *   Hedef seviyede yeterli soru yoksa altindaki en yuksek acik seviye, o da yoksa
+ *   null (karma). Sinav kapsami sart: LGS havuzu yalniz seviye 2'dir.
  *
  * Cache: no-store (kullanici-ozel)
  * Rate limit: IP 120/dk + user 60/dk (quiz baslangicinda cagrilir)
@@ -63,7 +67,12 @@ export async function GET(request: NextRequest) {
   if (!game || !VALID_GAMES.has(game as never)) {
     return NextResponse.json({ error: 'Gecerli oyun belirtilmedi' }, { status: 400 })
   }
-  const category = searchParams.get('category') || null
+  if (!searchParams.get('category')) searchParams.delete('category')
+  const scope = parseLevelScope(searchParams)
+  if (!scope) {
+    return NextResponse.json({ error: 'Geçersiz kapsam' }, { status: 400 })
+  }
+  const { category } = scope
 
   // 5) Service-role query
   const admin = createServiceRoleClient()
@@ -100,12 +109,20 @@ export async function GET(request: NextRequest) {
   }
 
   const accuracy = (totalCorrect / totalSeen) * 100
-  let difficulty: number
-  if (accuracy >= 85) difficulty = 5
-  else if (accuracy >= 70) difficulty = 4
-  else if (accuracy >= 50) difficulty = 3
-  else if (accuracy >= 30) difficulty = 2
-  else difficulty = 1
+  let target: number
+  if (accuracy >= 85) target = 5
+  else if (accuracy >= 70) target = 4
+  else if (accuracy >= 50) target = 3
+  else if (accuracy >= 30) target = 2
+  else target = 1
+
+  // Havuz okunamazsa bos seviye onermek yerine karma secime birakilir.
+  let difficulty: number | null = null
+  try {
+    difficulty = highestOpenLevel(target, await getOpenLevels(admin, scope.game, scope))
+  } catch (poolError) {
+    console.error('[/api/profile/difficulty] level pool:', poolError instanceof Error ? poolError.message : 'unknown')
+  }
 
   return NextResponse.json(
     { difficulty },

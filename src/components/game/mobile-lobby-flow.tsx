@@ -19,6 +19,7 @@ interface MobileLobbyFlowProps {
   onSelectCategory: (category: string | null) => void
   selectedDifficulty: number | null
   onSelectDifficulty: (difficulty: number | null) => void
+  openLevels?: readonly number[] | null
   selectedExamRef: string | null
   onSelectExamRef: (examRef: string | null) => void
   loadError?: string | null
@@ -113,6 +114,7 @@ export function MobileLobbyFlow({
   onSelectCategory,
   selectedDifficulty,
   onSelectDifficulty,
+  openLevels = null,
   selectedExamRef,
   onSelectExamRef,
   loadError,
@@ -394,13 +396,16 @@ export function MobileLobbyFlow({
                 <div className="grid grid-cols-2 gap-2" role="group" aria-label="Seviye">
                   {DIFFICULTIES.map((item) => {
                     const active = item.value === selectedDifficulty
+                    const preparing = item.value !== null && openLevels !== null && !openLevels.includes(item.value)
                     return (
-                      <button type="button" key={item.label} onClick={() => { onSelectDifficulty(item.value); setSheet(null) }} aria-pressed={active} className={optionClass(active)}>
+                      <button type="button" key={item.label} onClick={() => { onSelectDifficulty(item.value); setSheet(null) }} disabled={preparing} aria-pressed={active} className={`${optionClass(active)} disabled:cursor-not-allowed disabled:opacity-60`}>
                         <span className="flex items-center justify-between gap-2">
                           <span className="text-sm font-black text-[var(--app-text)]">{item.label}</span>
                           {active && <Check size={17} strokeWidth={3.5} className="text-[var(--app-accent-text)]" aria-hidden="true" />}
                         </span>
-                        <span className="sr-only">{item.description}</span>
+                        {preparing
+                          ? <span className="mt-1 block text-xs font-bold text-[var(--app-text-sub)]">Hazırlanıyor</span>
+                          : <span className="sr-only">{item.description}</span>}
                       </button>
                     )
                   })}

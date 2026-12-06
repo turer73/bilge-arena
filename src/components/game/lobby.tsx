@@ -50,6 +50,8 @@ export interface LobbyProps {
   onSelectCategory: (category: string | null) => void
   selectedDifficulty: number | null
   onSelectDifficulty: (difficulty: number | null) => void
+  /** Yeterli sorusu olan seviyeler; null ise bilinmiyor, hepsi seçilebilir. */
+  openLevels?: readonly number[] | null
   selectedExamRef: string | null
   onSelectExamRef: (examRef: string | null) => void
   quizLimit?: {
@@ -113,6 +115,7 @@ function LegacyLobby({
   onSelectCategory,
   selectedDifficulty,
   onSelectDifficulty,
+  openLevels = null,
   selectedExamRef,
   onSelectExamRef,
   quizLimit,
@@ -217,6 +220,7 @@ function LegacyLobby({
         onSelectCategory={onSelectCategory}
         selectedDifficulty={selectedDifficulty}
         onSelectDifficulty={onSelectDifficulty}
+        openLevels={openLevels}
         selectedExamRef={selectedExamRef}
         onSelectExamRef={onSelectExamRef}
         onStart={onStart}
@@ -382,16 +386,18 @@ function LegacyLobby({
                 <div className="flex flex-wrap gap-2">
                   {DIFFICULTY_OPTIONS.map((option) => {
                     const active = selectedDifficulty === option.value
+                    const preparing = option.value !== null && openLevels !== null && !openLevels.includes(option.value)
                     return (
                       <button
                         type="button"
                         key={option.label}
                         onClick={() => onSelectDifficulty(option.value)}
+                        disabled={preparing}
                         aria-pressed={active}
-                        className={filterButtonClass(active)}
+                        className={`${filterButtonClass(active)} disabled:cursor-not-allowed disabled:opacity-60`}
                         style={active ? { backgroundColor: gameDef.colorHex } : undefined}
                       >
-                        {option.label}
+                        {option.label}{preparing && ' · hazırlanıyor'}
                       </button>
                     )
                   })}

@@ -22,6 +22,7 @@ import { Clock3, Flame, Heart, Pause, Play, Sparkles, X } from 'lucide-react'
 import { useGameAutoPause } from '@/lib/hooks/use-game-auto-pause'
 import { useQuizReading } from '@/lib/hooks/use-quiz-reading'
 import { useWideStudy } from '@/lib/hooks/use-wide-study'
+import { useLevelAvailability } from '@/lib/hooks/use-level-availability'
 
 import { useDailyQuests } from '@/lib/hooks/use-daily-quests'
 import { useTodayPlan } from '@/lib/hooks/use-today-plan'
@@ -179,6 +180,22 @@ export function QuizEngine({ game }: QuizEngineProps) {
     setCategoryForScope,
     setDifficultyForScope,
   ])
+  const openLevels = useLevelAvailability(game, questionExamRef, selectedCategoryForScope)
+  // Geniş ekran lobisi seviyeyi kendi listesinden seçtirir; kapalı seviye burada da durdurulur.
+  const selectDifficulty = useCallback((difficulty: number | null) => {
+    if (difficulty !== null && openLevels && !openLevels.includes(difficulty)) {
+      toast.info('Bu seviye hazırlanıyor. Şimdilik başka bir seviye seç.')
+      return
+    }
+    setDifficultyForScope(difficulty)
+  }, [openLevels, setDifficultyForScope])
+  // Sınav veya konu değişince önceden seçilmiş seviye kapanabilir.
+  useEffect(() => {
+    if (quiz.screen !== 'lobby' || isExactTytSocialSection) return
+    if (selectedDifficultyForScope === null || !openLevels || openLevels.includes(selectedDifficultyForScope)) return
+    setDifficultyForScope(null)
+    toast.info('Seçtiğin seviye bu kapsamda hazırlanıyor; karma seviyeye geçildi.')
+  }, [isExactTytSocialSection, openLevels, quiz.screen, selectedDifficultyForScope, setDifficultyForScope])
   const autoPauseSessionKey = quiz.attemptId ?? quizStore.questions[0]?.id ?? null
   const autoPauseActive = quiz.screen === 'game' && !quiz.isDeneme && quizStore.state === 'playing'
     && !quiz.helpOpen && quiz.answerStatus === 'idle'
@@ -540,7 +557,8 @@ export function QuizEngine({ game }: QuizEngineProps) {
           selectedCategory={gameStore.selectedCategory}
           onSelectCategory={gameStore.setCategory}
           selectedDifficulty={gameStore.selectedDifficulty}
-          onSelectDifficulty={gameStore.setDifficulty}
+          onSelectDifficulty={selectDifficulty}
+          openLevels={openLevels}
           selectedExamRef={questionExamRef}
           onSelectExamRef={selectExamRef}
           quizLimit={{
