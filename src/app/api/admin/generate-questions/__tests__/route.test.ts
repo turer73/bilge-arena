@@ -13,13 +13,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
  */
 
 // ── Hoisted mock fns ─────────────────────────────────
-const { mockCheckPermission, mockInsertCapture, mockGovernedCreate, mockScope } = vi.hoisted(() => ({
+const { mockCheckPermission, mockInsertCapture, mockGovernedCreate, mockScope, mockBankExamples } = vi.hoisted(() => ({
   mockCheckPermission: vi.fn(),
   // Legacy INSERT payload assertions are retained as a projection of the
   // governed RPC payload; no mock exposes questions.insert anymore.
   mockInsertCapture: vi.fn(),
   mockGovernedCreate: vi.fn(),
-  mockScope: { game: 'matematik', category: 'sayilar' },
+  mockScope: { game: 'matematik', category: 'sayilar', examRef: null as string | null, outcome: 'ok' as 'ok' | 'missing' | 'error' },
+  mockBankExamples: { data: [] as unknown[] },
 }))
 
 // ── supabase chain helper ───────────────────────────
@@ -47,25 +48,25 @@ vi.mock('@/lib/supabase/service-role', () => ({
         const chain: Record<string, unknown> = {}
         chain.select = vi.fn(() => chain)
         chain.eq = vi.fn(() => chain)
-        chain.maybeSingle = vi.fn(async () => ({ data: {
+        chain.maybeSingle = vi.fn(async () => mockScope.outcome !== 'ok' ? { data: null, error: mockScope.outcome === 'error' ? { code: '57014' } : null } : ({ data: {
           id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', game: mockScope.game, category: mockScope.category,
-          exam_ref: null, is_active: true, node_id: 'node-outcome', taxonomy_version: 'test-v1',
+          exam_ref: mockScope.examRef, is_active: true, node_id: 'node-outcome', taxonomy_version: 'test-v1',
         }, error: null }))
         return chain
       }
       if (table === 'curriculum_nodes') {
         const nodes = [
-          { id: 'node-outcome', code: 'OUT', title: 'Kazanım', game: mockScope.game, category: mockScope.category, exam_ref: null, parent_id: 'node-topic', node_type: 'outcome', taxonomy_version: 'test-v1', is_active: true },
-          { id: 'node-topic', code: 'TOP', title: 'Konu', game: mockScope.game, category: mockScope.category, exam_ref: null, parent_id: 'node-unit', node_type: 'topic', taxonomy_version: 'test-v1', is_active: true },
-          { id: 'node-unit', code: 'UNIT', title: 'Ünite', game: mockScope.game, category: null, exam_ref: null, parent_id: 'node-course', node_type: 'unit', taxonomy_version: 'test-v1', is_active: true },
-          { id: 'node-course', code: 'COURSE', title: 'Ders', game: mockScope.game, category: null, exam_ref: null, parent_id: null, node_type: 'course', taxonomy_version: 'test-v1', is_active: true },
+          { id: 'node-outcome', code: 'OUT', title: 'Kazanım', game: mockScope.game, category: mockScope.category, exam_ref: mockScope.examRef, parent_id: 'node-topic', node_type: 'outcome', taxonomy_version: 'test-v1', is_active: true },
+          { id: 'node-topic', code: 'TOP', title: 'Konu', game: mockScope.game, category: mockScope.category, exam_ref: mockScope.examRef, parent_id: 'node-unit', node_type: 'topic', taxonomy_version: 'test-v1', is_active: true },
+          { id: 'node-unit', code: 'UNIT', title: 'Ünite', game: mockScope.game, category: null, exam_ref: mockScope.examRef, parent_id: 'node-course', node_type: 'unit', taxonomy_version: 'test-v1', is_active: true },
+          { id: 'node-course', code: 'COURSE', title: 'Ders', game: mockScope.game, category: null, exam_ref: mockScope.examRef, parent_id: null, node_type: 'course', taxonomy_version: 'test-v1', is_active: true },
         ]
         const chain: Record<string, unknown> = {}
         chain.select = vi.fn(() => chain)
         chain.in = vi.fn(async (_column: string, ids: string[]) => ({ data: nodes.filter((node) => ids.includes(node.id)), error: null }))
         return chain
       }
-      return makeAwaitableChain({ data: [], error: null })
+      return makeAwaitableChain({ data: mockBankExamples.data, error: null })
     }),
     rpc: vi.fn(async (name: string, args: Record<string, unknown>) => {
       mockGovernedCreate(name, args)
@@ -567,6 +568,109 @@ describe('POST /api/admin/generate-questions — gelismis icerik validasyonu', (
 
     expect(res.status).toBe(502)
     expect(mockInsertCapture).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/admin/generate-questions — zorluk ölçütü', () => {
+  const BANK_EXAMPLE = { content: { question: 'Bankadaki tek adımlık örnek soru', options: ['1', '2', '3', '4', '5'], answer: 0, solution: 'Tek işlem.' } }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'test-key'
+    mockCheckPermission.mockResolvedValue({ id: 'admin-1' })
+    mockGeminiResponse([VALID_AI_QUESTION])
+    mockScope.examRef = 'TYT'
+    mockBankExamples.data = [BANK_EXAMPLE]
+  })
+
+  afterEach(() => {
+    delete process.env.GOOGLE_GENERATIVE_AI_API_KEY
+    vi.unstubAllEnvs()
+    mockScope.examRef = null
+    mockScope.outcome = 'ok'
+    mockBankExamples.data = []
+  })
+
+  async function promptsFor(body: Record<string, unknown>) {
+    const { POST } = await import('../route')
+    const res = await POST(makePostBody({ count: 1, ...body }))
+    const sent = fetchCalls[0]?.body as {
+      system_instruction: { parts: Array<{ text: string }> }
+      contents: Array<{ parts: Array<{ text: string }> }>
+    } | undefined
+    return { res, system: sent?.system_instruction.parts[0].text ?? '', user: sent?.contents[0].parts[0].text ?? '' }
+  }
+
+  it('istenen seviyenin adım ve çeldirici koşulu sistem istemine girer', async () => {
+    const { res, system } = await promptsFor({ game: 'matematik', category: 'problemler', difficulty: 5 })
+    expect(res.status).toBe(200)
+    expect(system).toContain('HEDEF SEVİYE 5/5 (Uzman)')
+    expect(system).toContain('en az 4 adım')
+    expect(system).toContain('TYT SINIRI')
+    expect(system).not.toContain('HEDEF SEVİYE 4/5')
+  })
+
+  it('üretim ortamındaki env şablonu ölçütü devre dışı bırakamaz', async () => {
+    vi.stubEnv('QUESTION_GEN_PROMPT_TEMPLATE', 'Özel şablon: {categoryLabel}')
+    const { system } = await promptsFor({ game: 'matematik', category: 'problemler', difficulty: 4 })
+    expect(system.startsWith('Özel şablon: Problemler')).toBe(true)
+    expect(system).toContain('HEDEF SEVİYE 4/5')
+  })
+
+  it('TYT dışındaki kazanımda TYT müfredat sınırı eklenmez', async () => {
+    mockScope.examRef = 'LGS'
+    const { system } = await promptsFor({ game: 'matematik', category: 'problemler', difficulty: 4 })
+    expect(system).toContain('HEDEF SEVİYE 4/5')
+    expect(system).not.toContain('TYT SINIRI')
+  })
+
+  it('4-5 için bankadaki örnekler isteme girmez, 1-3 için girer', async () => {
+    const hard = await promptsFor({ game: 'matematik', category: 'problemler', difficulty: 4 })
+    expect(hard.user).not.toContain('Bankadaki tek adımlık örnek soru')
+    mockGeminiResponse([VALID_AI_QUESTION])
+    const normal = await promptsFor({ game: 'matematik', category: 'problemler', difficulty: 3 })
+    expect(normal.user).toContain('Bankadaki tek adımlık örnek soru')
+  })
+
+  it('düşünen modelin yanıtı kesilmesin diye çıktı sınırı düşünme payını kapsar', async () => {
+    await promptsFor({ game: 'matematik', category: 'problemler', difficulty: 5 })
+    const sent = fetchCalls[0].body as { generationConfig: { maxOutputTokens: number } }
+    expect(sent.generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(24_000)
+  })
+
+  it('wordquest CEFR ile yönetilir: ölçüt eklenmez, örnekler korunur', async () => {
+    const { system, user } = await promptsFor({ game: 'wordquest', category: 'vocabulary', difficulty: 5, level_tag: 'C1' })
+    expect(system).not.toContain('ZORLUK ÖLÇÜTÜ')
+    expect(system).toContain('C1')
+    expect(user).toContain('Bankadaki tek adımlık örnek soru')
+  })
+
+  it.each([6, -1, 2.5, 'zor', true])('aralık dışı zorluk (%s) modele gitmeden 400 döner', async (difficulty) => {
+    const { res } = await promptsFor({ game: 'matematik', category: 'problemler', difficulty })
+    expect(res.status).toBe(400)
+    expect(fetchCalls).toHaveLength(0)
+    expect(mockGovernedCreate).not.toHaveBeenCalled()
+  })
+
+  it.each([['error', 503], ['missing', 400]] as const)('kazanım okunamazsa (%s) sınırsız istem gönderilmez', async (outcome, status) => {
+    mockScope.outcome = outcome
+    const { res } = await promptsFor({ game: 'matematik', category: 'problemler', difficulty: 4 })
+    expect(res.status).toBe(status)
+    expect(fetchCalls).toHaveLength(0)
+  })
+
+  it.each([
+    [4, 6, 400], [5, 10, 400], [4, 5, 200], [3, 10, 200], [3, 11, 400], [3, 0, 400], [3, '5', 400],
+  ])('zorluk %s için %s soru isteği %s döner', async (difficulty, count, status) => {
+    const { res } = await promptsFor({ game: 'matematik', category: 'problemler', difficulty, count })
+    expect(res.status).toBe(status)
+    expect(fetchCalls).toHaveLength(status === 200 ? 1 : 0)
+  })
+
+  it('metin olarak gelen geçerli zorluk sayı olarak kaydedilir', async () => {
+    const { res } = await promptsFor({ game: 'matematik', category: 'problemler', difficulty: '4' })
+    expect(res.status).toBe(200)
+    expect((mockInsertCapture.mock.calls[0][0] as Array<Record<string, unknown>>)[0].difficulty).toBe(4)
   })
 })
 
