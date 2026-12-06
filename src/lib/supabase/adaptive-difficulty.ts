@@ -16,15 +16,18 @@ import type { GameType } from '@/types/database'
  *   %70-85  -> 4 (Cok Zor)
  *   %85+    -> 5 (Uzman)
  *
+ * Seviyede yeterli soru yoksa sunucu alttaki acik seviyeyi doner.
  * Yeterli veri yoksa (< 10 soru gorulmus) veya hata olursa null doner —
  * varsayilan zorlugu kullan.
  */
 export async function getAdaptiveDifficulty(
   game: GameType,
   category?: string | null,
+  examRef?: string | null,
 ): Promise<number | null> {
   const params = new URLSearchParams({ game })
   if (category) params.set('category', category)
+  if (examRef) params.set('examRef', examRef)
 
   try {
     const res = await fetch(`/api/profile/difficulty?${params.toString()}`, {

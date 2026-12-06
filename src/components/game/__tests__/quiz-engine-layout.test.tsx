@@ -182,6 +182,8 @@ vi.mock('../option-button', () => ({
     <button data-testid={`option-${index}`} data-quiz-option={state} />
   ),
 }))
+const levelAvailability = vi.hoisted(() => ({ open: null as number[] | null }))
+vi.mock('@/lib/hooks/use-level-availability', () => ({ useLevelAvailability: () => levelAvailability.open }))
 vi.mock('../lobby', () => ({
   Lobby: ({
     onStart,
@@ -193,7 +195,9 @@ vi.mock('../lobby', () => ({
     dailyPlanAction,
     selectedExamRef,
     onSelectExamRef,
+    onSelectDifficulty,
   }: {
+    onSelectDifficulty: (difficulty: number | null) => void
     onStart: () => void
     startBlocked?: boolean
     startBlockedLabel?: string
@@ -215,6 +219,7 @@ vi.mock('../lobby', () => ({
           aria-label={startBlockedLabel ?? 'Başlat'}
         />
       )}
+      <button data-testid="select-expert" onClick={() => onSelectDifficulty(5)} />
       <button data-testid="select-tyt" onClick={() => onSelectExamRef('TYT')} />
       <span data-testid="lobby-exam-ref">{selectedExamRef ?? 'null'}</span>
       {personalizedMockCard}
@@ -1159,5 +1164,47 @@ describe('QuizEngine — TYT Sosyal cevaplama düzeni', () => {
       todayPlanValue.plan = null
       quizGame.screen = 'game'
     }
+  })
+})
+
+describe('QuizEngine kapalı zorluk seviyesi', () => {
+  const previous = { screen: quizGame.screen, difficulty: gameStoreValue.selectedDifficulty }
+  beforeEach(() => {
+    quizGame.screen = 'lobby'
+    gameStoreValue.setDifficulty.mockClear()
+  })
+  afterEach(() => {
+    quizGame.screen = previous.screen
+    gameStoreValue.selectedDifficulty = previous.difficulty
+    levelAvailability.open = null
+  })
+
+  test('kapalı seviye hangi lobiden gelirse gelsin seçilmez', () => {
+    gameStoreValue.selectedDifficulty = null
+    levelAvailability.open = [1, 2, 3]
+    render(<QuizEngine game="matematik" />)
+    fireEvent.click(screen.getByTestId('select-expert'))
+    expect(gameStoreValue.setDifficulty).not.toHaveBeenCalled()
+  })
+
+  test('açık seviye ve bilinmeyen müsaitlik seçimi engellemez', () => {
+    gameStoreValue.selectedDifficulty = null
+    const { rerender } = render(<QuizEngine game="matematik" />)
+    fireEvent.click(screen.getByTestId('select-expert'))
+    levelAvailability.open = [5]
+    rerender(<QuizEngine game="matematik" />)
+    fireEvent.click(screen.getByTestId('select-expert'))
+    expect(gameStoreValue.setDifficulty.mock.calls).toEqual([[5], [5]])
+  })
+
+  test('kapsam değişince kapanan seçim karmaya döner, oyun sırasında dokunulmaz', () => {
+    gameStoreValue.selectedDifficulty = 5
+    levelAvailability.open = [2]
+    quizGame.screen = 'game'
+    const { rerender } = render(<QuizEngine game="matematik" />)
+    expect(gameStoreValue.setDifficulty).not.toHaveBeenCalled()
+    quizGame.screen = 'lobby'
+    rerender(<QuizEngine game="matematik" />)
+    expect(gameStoreValue.setDifficulty).toHaveBeenCalledWith(null)
   })
 })

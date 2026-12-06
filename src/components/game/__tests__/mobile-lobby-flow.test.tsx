@@ -13,7 +13,9 @@ function FlowHarness({
   startBlockedLabel,
   startHref,
   startLabel,
+  openLevels,
 }: {
+  openLevels?: readonly number[] | null
   initialCategory?: string | null
   initialDifficulty?: number | null
   initialMode?: string
@@ -44,11 +46,21 @@ function FlowHarness({
       startBlockedLabel={startBlockedLabel}
       startHref={startHref}
       startLabel={startLabel}
+      openLevels={openLevels}
     />
   )
 }
 
 describe('MobileLobbyFlow', () => {
+  it('hazırlanan seviyeyi kapalı gösterir, karma seçimi açık bırakır', () => {
+    render(<FlowHarness openLevels={[2]} />)
+    fireEvent.click(within(screen.getByTestId('mobile-lobby-flow')).getByRole('button', { name: 'Seviye seç: Karma' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Zorluk' }))
+    expect(dialog.getByRole('button', { name: /Uzman.*Hazırlanıyor/ })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: /Orta/ })).toBeEnabled()
+    expect(dialog.getByRole('button', { name: /Karma/ })).toBeEnabled()
+  })
+
   it('offers reading settings before starting and shows the selected scope beside the start action', () => {
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
       configurable: true,
