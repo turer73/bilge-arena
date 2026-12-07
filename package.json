@@ -115,7 +115,7 @@
     "jsdom": "^30.1.3",
     "pg": "^8.23.1",
     "postcss": "^8.5.34",
-    "supabase": "3.4.0",
+    "supabase": "3.5.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
     "vite": "^8.4.1",
