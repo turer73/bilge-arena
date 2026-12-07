@@ -1,33 +1,53 @@
 'use client'
 
 import { useSyncExternalStore } from 'react'
-import { isBilgeCharacter, type BilgeCharacter } from './characters'
+import { isBilgeCharacter, isBilgeExpression, type BilgeCharacter, type BilgeExpression } from './characters'
 
-// Device-local guide preference, deliberately separate from profile/theme keys.
+// Device-local guide preferences, deliberately separate from profile/theme keys.
 export const BILGE_CHARACTER_KEY = 'bilge-guide-character-v1'
+export const BILGE_EXPRESSION_KEY = 'bilge-guide-expression-v1'
 const CHANGE_EVENT = 'bilge-guide-character-changed'
-let volatileChoice: BilgeCharacter | null = null
 
-const snapshots = {
-  female: { saved: { character: 'female', persisted: true }, local: { character: 'female', persisted: false } },
-  male: { saved: { character: 'male', persisted: true }, local: { character: 'male', persisted: false } },
-} as const
+type GuideSnapshot = {
+  character: BilgeCharacter
+  /** undefined: henüz ifade seçilmedi; varsayılan portre gösterilir. */
+  expression: BilgeExpression | undefined
+  persisted: boolean
+}
+
+const DEFAULT_SNAPSHOT: GuideSnapshot = { character: 'female', expression: undefined, persisted: true }
+
+let volatileCharacter: BilgeCharacter | null = null
+let volatileExpression: BilgeExpression | 'portrait' | null = null
+// useSyncExternalStore, değer değişmedikçe aynı nesne referansını ister.
+let snapshot = DEFAULT_SNAPSHOT
 
 function getSnapshot() {
-  if (volatileChoice) return snapshots[volatileChoice].local
+  let storedCharacter: string | null = null
+  let storedExpression: string | null = null
+  let persisted = volatileCharacter === null && volatileExpression === null
   try {
-    const value = window.localStorage.getItem(BILGE_CHARACTER_KEY)
-    return snapshots[isBilgeCharacter(value) ? value : 'female'].saved
+    storedCharacter = window.localStorage.getItem(BILGE_CHARACTER_KEY)
+    storedExpression = window.localStorage.getItem(BILGE_EXPRESSION_KEY)
   } catch {
-    return snapshots.female.local
+    persisted = false
   }
+  const character = volatileCharacter ?? (isBilgeCharacter(storedCharacter) ? storedCharacter : 'female')
+  // 'portrait' açıkça varsayılana dönüştür; ifade sayılmaz.
+  const chosen = volatileExpression ?? storedExpression
+  const expression = isBilgeExpression(chosen) ? chosen : undefined
+  if (snapshot.character !== character || snapshot.expression !== expression || snapshot.persisted !== persisted) {
+    snapshot = { character, expression, persisted }
+  }
+  return snapshot
 }
-const getServerSnapshot = () => snapshots.female.saved
+const getServerSnapshot = () => DEFAULT_SNAPSHOT
 
 function subscribe(listener: () => void) {
   const onStorage = (event: StorageEvent) => {
-    if (event.key !== BILGE_CHARACTER_KEY && event.key !== null) return
-    volatileChoice = null
+    if (event.key !== BILGE_CHARACTER_KEY && event.key !== BILGE_EXPRESSION_KEY && event.key !== null) return
+    if (event.key !== BILGE_EXPRESSION_KEY) volatileCharacter = null
+    if (event.key !== BILGE_CHARACTER_KEY) volatileExpression = null
     listener()
   }
   window.addEventListener('storage', onStorage)
@@ -42,9 +62,21 @@ export function setBilgeCharacter(value: BilgeCharacter) {
   if (!isBilgeCharacter(value) || typeof window === 'undefined') return false
   try {
     window.localStorage.setItem(BILGE_CHARACTER_KEY, value)
-    volatileChoice = null
+    volatileCharacter = null
   } catch {
-    volatileChoice = value
+    volatileCharacter = value
+  }
+  window.dispatchEvent(new Event(CHANGE_EVENT))
+  return true
+}
+
+export function setBilgeExpression(value: BilgeExpression | 'portrait') {
+  if ((value !== 'portrait' && !isBilgeExpression(value)) || typeof window === 'undefined') return false
+  try {
+    window.localStorage.setItem(BILGE_EXPRESSION_KEY, value)
+    volatileExpression = null
+  } catch {
+    volatileExpression = value
   }
   window.dispatchEvent(new Event(CHANGE_EVENT))
   return true
@@ -52,5 +84,5 @@ export function setBilgeCharacter(value: BilgeCharacter) {
 
 export function useBilgeCharacter() {
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
-  return { ...state, setCharacter: setBilgeCharacter }
+  return { ...state, setCharacter: setBilgeCharacter, setExpression: setBilgeExpression }
 }
