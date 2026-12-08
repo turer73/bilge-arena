@@ -128,6 +128,8 @@ Aynı gün salt okumayla ölçülen erişim:
 
 Önizleme ilk engeli döndürür; açık taslağı olan soruda başka engel de bulunabilir.
 
+**8 Aralık 2026: ilk parti uygulandı.** Kullanıcı onayıyla matematikten 20 sorunun etiketi değişti (15'i seviye 4'ten, 5'i seviye 5'ten; 6'sı 1, 11'i 2, 3'ü 3 oldu). 4478 sorunun önce ve sonra görüntüsünde yalnız bu 20 satır farklı; içerik özetleri aynı. Matematikte aktif soru sayısı seviye 4'te 92'den 77'ye, seviye 5'te 42'den 37'ye indi; iki seviye de açık. Sonraki parti bir günlük izlemeden sonra ayrı onay ister.
+
 ### E. Toplu uygulama
 
 Bu ilk indirme ölçüte dayanır, öğrenci istatistiğine değil: 631 sorunun hiçbirinde 30 cevap yok. Seviyeler F aşamasına kadar geçicidir.
