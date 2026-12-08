@@ -12,7 +12,7 @@
 | `supabase-platform-stub.sql` | Supabase'in hazır verdiği roller, `auth`/`storage`/`extensions` şemaları ve varsayılan yetkiler. |
 | `operator/*.sql` | Üretimde migration dışında yapılmış operatör adımlarının taklidi (manifestte `operatorStep`). |
 | `function-fingerprint.sql` | `public` fonksiyonlarının imza, gövde md5'i (CR'siz), SECURITY DEFINER, search_path ve ACL bilgisi. |
-| `production-functions.txt` | Bu sorgunun üretimdeki çıktısı (2026-10-18, tanılama/Sosyal epoch/Türkçe kalite yayınından sonra, 446 fonksiyon). |
+| `production-functions.txt` | Bu sorgunun üretimdeki çıktısı (2026-12-08, migration 235'ten sonra, 470 fonksiyon). |
 | `known-production-drift.json` | Zincir ile üretim arasındaki açıklanmış farklar. Her giriş hash'e bağlıdır, bayat giriş CI'ı durdurur. |
 
 `status` değerleri:

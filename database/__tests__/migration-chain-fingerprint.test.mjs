@@ -64,13 +64,23 @@ describe('kayitli uretim parmak izi ve bilinen sapmalar', () => {
     readFileSync(join(DATABASE_DIR, 'migration-chain', 'production-functions.txt'), 'utf8'),
   )
 
-  it('233 sonrasi olculen 466 public fonksiyonu tasir; eski 044 imzasi ve yetim trigger yok', () => {
+  it('235 sonrasi olculen 470 public fonksiyonu tasir; eski 044 imzasi ve yetim trigger yok', () => {
     // 2026-10-30: 228 sonrasi 451 + 230'un 11 yeni fonksiyonu (canli md5 e55ce6b4f12269d801c8a7c2b07fe477).
     // 2026-11-01: 231 bir yardimci ekler, uc govdeyi degistirir (canli md5 c4a4ccd0ed56255d92220a5be3ea03ce).
     // 2026-11-15: 232 geri cekme islevini ekler (canli md5 1e8592859ba121ea19ccb988d68b4704).
     // 2026-11-15: 233 tek yetkili yayin islevi + trigger islevi ekler, publish govdesini degistirir (canli md5 cdbe15372de09fe016fd509a15df48e0).
     // 2026-11-16: 234 governed TYT kazanim tetikleyicisi tek yetkili taslagi kabul eder; sayi degismez (canli md5 8e9cbfff7d1e5ee8e0e3b89563246945).
-    expect(production.size).toBe(466)
+    // 2026-12-08: 235 dar zorluk yolunun dort fonksiyonunu ekler, baska govde degismez (canli md5 43fefbc83a3c562929b019559f06db33).
+    expect(production.size).toBe(470)
+    for (const [signature, body, acl] of [
+      ['preview_question_difficulty_reclassification(uuid,jsonb)', '37dbaa8ae3e5da118c5379ef788735ed', '{postgres=X/postgres,service_role=X/postgres}'],
+      ['publish_question_difficulty_reclassification(uuid,uuid,uuid,smallint,text,text,text,uuid)', '7e99539f18d31244ae960510580db179', '{postgres=X/postgres,service_role=X/postgres}'],
+      ['question_difficulty_reclassification_blocker(uuid,uuid,smallint)', 'c9bcbf4cb31c729c6a218cfc9e9bedb2', '{postgres=X/postgres}'],
+      ['question_difficulty_reclassification_immutable()', '02ecd5cd768eccbe942dc84f6f4d77c7', '{postgres=X/postgres}'],
+    ]) {
+      expect(production.get(signature)?.body, signature).toBe(body)
+      expect(production.get(signature)?.acl, signature).toBe(acl)
+    }
     expect(production.get('publish_question_content_revision_by_authority(uuid,uuid,text,uuid)')?.body).toBe('ce9aa5c145b821c5017d4354ae2e3b82')
     expect(production.get('publish_question_content_revision_by_authority(uuid,uuid,text,uuid)')?.acl).toBe('{postgres=X/postgres,service_role=X/postgres}')
     expect(production.get('publish_question_content_revision(uuid,uuid,uuid)')?.body).toBe('be32892688086c22e2f7409c81bf0348')

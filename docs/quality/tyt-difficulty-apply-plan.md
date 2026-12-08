@@ -116,6 +116,20 @@ Aynı gün salt okumayla ölçülen erişim:
 - **Sosyal (83):** 79'unda kazanım eşlemesi hiç yok, 4'ünde aşama onayı var. Dar yol bugün hiçbirini değiştiremez; önce kazanım eşlemesi gerekir.
 - 393 adayın 284'ünde revizyon eşlemesi boştur. Eşleme bu yüzden canlı tablodan alınır.
 
+**8 Aralık 2026: E-0 tamamlandı.** Migration 235 canlıda. Parmak izi 466'dan 470 fonksiyona çıktı; soru satırı, zorluk, yayımlı revizyon, revizyon ve karar sayıları değişmedi. Kuru çalışmanın önizleme sonucu (hiçbir etiket değişmedi):
+
+| Ders | Aday | Uygulanabilir | Açık taslak | Kalite onayı yok | Diğer engel |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Matematik | 105 | 88 | 13 | 4 | 0 |
+| Türkçe | 111 | 94 | 9 | 8 | 0 |
+| Fen | 94 | 83 | 2 | 9 | 0 |
+| Sosyal | 83 | 0 | 5 | 1 | 76 eksik kazanım veya kaynak, 1 revizyona bağlı kabul |
+| Toplam | 393 | 265 | 29 | 22 | 77 |
+
+Önizleme ilk engeli döndürür; açık taslağı olan soruda başka engel de bulunabilir.
+
+**8 Aralık 2026: ilk parti uygulandı.** Kullanıcı onayıyla matematikten 20 sorunun etiketi değişti (15'i seviye 4'ten, 5'i seviye 5'ten; 6'sı 1, 11'i 2, 3'ü 3 oldu). 4478 sorunun önce ve sonra görüntüsünde yalnız bu 20 satır farklı; içerik özetleri aynı. Matematikte aktif soru sayısı seviye 4'te 92'den 77'ye, seviye 5'te 42'den 37'ye indi; iki seviye de açık. Sonraki parti bir günlük izlemeden sonra ayrı onay ister.
+
 ### E. Toplu uygulama
 
 Bu ilk indirme ölçüte dayanır, öğrenci istatistiğine değil: 631 sorunun hiçbirinde 30 cevap yok. Seviyeler F aşamasına kadar geçicidir.

@@ -125,7 +125,7 @@ export function toPublicQuestionContent(content: PublicQuestionContent): PublicQ
  * cagirana donmez. Listeleme uclari (grade/submit disi) bunu kullanmali.
  */
 export function parsePublicQuestionContent(
-  content: QuestionRow['content'],
+  content: QuestionRow['content'] | null,
 ): PublicQuestionContent | null {
   const parsed = publicQuestionContentSchema.safeParse(content)
   return parsed.success ? toPublicQuestionContent(parsed.data) : null
