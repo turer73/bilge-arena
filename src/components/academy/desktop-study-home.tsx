@@ -60,7 +60,7 @@ const STATUS_COPY: Record<Exclude<ProgressStatus, 'ready'>, string> = {
 export function DesktopStudyHome(props: DesktopStudyHomeProps) {
   const { subject, subjects, steps, progressStatus, mode } = props
   const gameHref = studyHref(props.game, props.examRef)
-  const { character } = useBilgeCharacter()
+  const { character, expression } = useBilgeCharacter()
   const [dialog, setDialog] = useState<'support' | null>(null)
   const guest = mode === 'live' && !props.userId
   const policy = useTytSocialExamPolicy({ game: props.game, examRef: props.examRef, enabled: mode === 'live' && Boolean(props.userId) })
@@ -130,7 +130,7 @@ export function DesktopStudyHome(props: DesktopStudyHomeProps) {
         </div>
         <aside className={styles.sidebar} aria-label="Bilge ve çalışma araçları">
           <section className={styles.panel + ' ' + styles.coach}>
-            <Image src={bilgeImage(character)} alt={(character === 'male' ? 'Erkek' : 'Kadın') + ' Bilge, akademi rehberin'} width={260} height={260} sizes="170px" className={styles.coachPortrait} />
+            <Image src={bilgeImage(character, expression)} alt={(character === 'male' ? 'Erkek' : 'Kadın') + ' Bilge, akademi rehberin'} width={260} height={260} sizes="170px" className={styles.coachPortrait} />
             <p className={styles.eyebrow}>BİLGE YANINDA</p><h2>Birlikte ilerleyelim.</h2>
             <p className={styles.coachMessage}>Takıldığın yerde bir ipucu,<br />her yeni adımda biraz cesaret.</p>
             <button type="button" className={styles.coachAction} onClick={() => setDialog('support')}><MessageCircle size={18} />Bilge’den bir not<ChevronRight size={16} /></button>

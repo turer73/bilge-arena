@@ -58,7 +58,7 @@ function cta(value: unknown, fallback: { text: string; href: string }) {
 }
 
 export function AcademyHome({ sections, elements, gameCounts, featuredResources, institutionPartnership, faq }: AcademyHomeProps) {
-  const { character, setCharacter, persisted } = useBilgeCharacter()
+  const { character, expression, setCharacter, persisted } = useBilgeCharacter()
   const { user, loading } = useAuthStore()
   const hero = sections.hero
   const primary = cta(hero?.cta_primary, { text: 'Oyunları keşfet', href: '/arena' })
@@ -92,7 +92,7 @@ export function AcademyHome({ sections, elements, gameCounts, featuredResources,
           </div>
           <aside className={styles.guide} aria-label="Bilge rehberin">
             <div className={styles.portrait}>
-              <Image key={character} src={bilgeImage(character, 'portrait')} alt={`${character === 'male' ? 'Erkek' : 'Kadın'} Bilge, öğrenme yolculuğundaki rehberin`} fill sizes="(max-width: 767px) calc(100vw - 64px), (min-width: 1200px) 410px, 36vw" loading="eager" fetchPriority="high" />
+              <Image key={`${character}-${expression ?? 'portrait'}`} src={bilgeImage(character, expression)} alt={`${character === 'male' ? 'Erkek' : 'Kadın'} Bilge, öğrenme yolculuğundaki rehberin`} fill sizes="(max-width: 767px) calc(100vw - 64px), (min-width: 1200px) 410px, 36vw" loading="eager" fetchPriority="high" />
             </div>
             <div className={styles.guideNote}><span>BİLGE YANINDA</span><p>“Küçük adımlar da ilerlemedir.<br />Hadi, birlikte başlayalım.”</p></div>
             <div className={styles.guideChoice} role="group" aria-label="Bilge karakteri">

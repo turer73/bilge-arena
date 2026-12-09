@@ -3,7 +3,7 @@ import { Calculator, BookOpenText } from 'lucide-react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DesktopStudyHome, type DesktopStudyHomeProps } from '../desktop-study-home'
 import { BilgePersonalization } from '../bilge-personalization'
-import { BILGE_CHARACTER_KEY, setBilgeCharacter } from '@/lib/bilge/use-bilge-character'
+import { BILGE_CHARACTER_KEY, BILGE_EXPRESSION_KEY, setBilgeCharacter } from '@/lib/bilge/use-bilge-character'
 import type { TodayPlanFocusView } from '@/components/study/today-plan-focus'
 import { useContext } from 'react'
 import * as policyHooks from '@/lib/hooks/use-tyt-social-exam-policy'
@@ -135,13 +135,46 @@ describe('Desktop academy integration', () => {
     expect(screen.getByAltText('Kadın Bilge, akademi rehberin')).toBeInTheDocument()
   })
 
+  it('keeps the chosen expression after the gallery closes and the page reloads', () => {
+    const card=() => within(screen.getByRole('region',{name:'Bilge rehberini kişiselleştir'})).getByAltText('Kadın Bilge')
+    const {unmount}=render(<BilgePersonalization />)
+    expect(card()).toHaveAttribute('src','/academy/bilge/female/portrait.png')
+    fireEvent.click(screen.getByRole('button',{name:'Karakter ve ifadeler'}))
+    expect(screen.queryByRole('button',{pressed:true})).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Utangaç'}))
+    expect(localStorage.getItem(BILGE_EXPRESSION_KEY)).toBe('utangac')
+    fireEvent.click(screen.getByRole('button',{name:'Pencereyi kapat'}))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(card()).toHaveAttribute('src','/academy/bilge/female/utangac.png')
+    unmount()
+    render(<><DesktopStudyHome {...props} /><BilgePersonalization /></>)
+    expect(card()).toHaveAttribute('src','/academy/bilge/female/utangac.png')
+    expect(screen.getByAltText('Kadın Bilge, akademi rehberin')).toHaveAttribute('src','/academy/bilge/female/utangac.png')
+    fireEvent.click(screen.getByRole('button',{name:'Karakter ve ifadeler'}))
+    expect(screen.getByRole('button',{name:'Utangaç'})).toHaveAttribute('aria-pressed','true')
+    expect(screen.getByAltText('Kadın Bilge — Utangaç')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Varsayılan görünüme dön'}))
+    expect(card()).toHaveAttribute('src','/academy/bilge/female/portrait.png')
+    expect(within(screen.getByRole('dialog')).queryByRole('button',{pressed:true})).not.toBeInTheDocument()
+  })
+
+  it('ignores an unknown stored expression', () => {
+    localStorage.setItem(BILGE_EXPRESSION_KEY,'../../x')
+    render(<DesktopStudyHome {...props} />)
+    expect(screen.getByAltText('Kadın Bilge, akademi rehberin')).toHaveAttribute('src','/academy/bilge/female/portrait.png')
+  })
+
   it('keeps guide selection usable when storage fails', () => {
     render(<BilgePersonalization />)
     vi.spyOn(Storage.prototype,'setItem').mockImplementation(() => {throw new Error('blocked')})
     fireEvent.click(screen.getByRole('button',{name:'Karakter ve ifadeler'}))
     fireEvent.click(screen.getByRole('radio',{name:'Erkek Bilge'}))
+    fireEvent.click(screen.getByRole('button',{name:'Utangaç'}))
     expect(screen.getByRole('radio',{name:'Erkek Bilge'})).toBeChecked()
+    expect(screen.getByRole('button',{name:'Utangaç'})).toHaveAttribute('aria-pressed','true')
     expect(screen.getByRole('status')).toHaveTextContent('bu sayfada geçerli')
+    fireEvent.click(screen.getByRole('button',{name:'Varsayılan görünüme dön'}))
+    expect(screen.queryByRole('button',{pressed:true})).not.toBeInTheDocument()
   })
 
   it('prioritizes immediate study for guests without a fake streak or an extra plan dialog', () => {

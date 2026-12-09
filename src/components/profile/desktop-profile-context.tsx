@@ -30,7 +30,7 @@ export function DesktopProfileContext({
   profileVisibility,
   onEditProfile,
 }: DesktopProfileContextProps) {
-  const { character } = useBilgeCharacter()
+  const { character, expression } = useBilgeCharacter()
   const visibility = visibilityCopy[profileVisibility ?? 'private']
   const target = examType === 'lgs'
     ? { label: 'LGS · Lise hazırlık', description: 'LGS kapsamındaki ders ve sorular gösterilir.' }
@@ -63,7 +63,7 @@ export function DesktopProfileContext({
 
       <article className={cardClass}>
         <Image
-          src={bilgeImage(character)}
+          src={bilgeImage(character, expression)}
           alt=""
           width={56}
           height={56}

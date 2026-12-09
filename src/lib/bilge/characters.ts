@@ -22,5 +22,6 @@ export const BILGE_EXPRESSIONS = [
 
 export type BilgeExpression = (typeof BILGE_EXPRESSIONS)[number]['id']
 export const isBilgeCharacter = (value: unknown): value is BilgeCharacter => value === 'female' || value === 'male'
+export const isBilgeExpression = (value: unknown): value is BilgeExpression => BILGE_EXPRESSIONS.some((item) => item.id === value)
 export const bilgeImage = (character: BilgeCharacter, expression: BilgeExpression | 'portrait' = 'portrait') =>
   `/academy/bilge/${character}/${expression}.png`

@@ -1,15 +1,16 @@
 'use client'
 
-import { useState } from 'react'
 import Image from 'next/image'
 import { BILGE_CHARACTERS, BILGE_EXPRESSIONS, bilgeImage } from '@/lib/bilge/characters'
 import { useBilgeCharacter } from '@/lib/bilge/use-bilge-character'
 import { AcademyDialog } from './academy-dialog'
 import styles from './academy.module.css'
 
+const DEFAULT_LOOK = { id: 'portrait', label: 'Varsayılan görünüm', message: 'Küçük adımlar da ilerlemedir.', context: 'Henüz bir ifade seçmedin' } as const
+
 export function BilgeGallery({ onClose }: { onClose: () => void }) {
-  const { character, persisted, setCharacter } = useBilgeCharacter()
-  const [expression, setExpression] = useState<(typeof BILGE_EXPRESSIONS)[number]>(BILGE_EXPRESSIONS[0])
+  const { character, expression: selected, persisted, setCharacter, setExpression } = useBilgeCharacter()
+  const expression = BILGE_EXPRESSIONS.find((item) => item.id === selected) ?? DEFAULT_LOOK
   return (
     <AcademyDialog title="Hangi Bilge sana eşlik etsin?" onClose={onClose}>
       <p className={styles.secondary}>İki görünüm, aynı destek. Seçimin derslerini ve profil fotoğrafını değiştirmez.</p>
@@ -32,12 +33,13 @@ export function BilgeGallery({ onClose }: { onClose: () => void }) {
         <div>
           <div className={styles.expressionGrid} aria-label="Bilge ifadeleri">
             {BILGE_EXPRESSIONS.map((item) => (
-              <button type="button" key={item.id} aria-pressed={item.id === expression.id} onClick={() => setExpression(item)} className={styles.expressionOption}>
+              <button type="button" key={item.id} aria-pressed={item.id === selected} onClick={() => setExpression(item.id)} className={styles.expressionOption}>
                 <Image src={bilgeImage(character, item.id)} alt="" width={140} height={140} sizes="100px" />
                 <span>{item.label}</span>
               </button>
             ))}
           </div>
+          {selected && <button type="button" className={styles.textLink} onClick={() => setExpression('portrait')}>Varsayılan görünüme dön</button>}
           <p className={styles.preferenceNote}>Bilge öğrenciye kızmaz veya suçluluk hissettirmez. Üzgün ve yorgun ifadeleri otomatik duygu tespiti değildir.</p>
         </div>
       </div>
