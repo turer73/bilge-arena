@@ -75,4 +75,33 @@ describe('institution request ledger retention cron', () => {
       teacherClassroomRequestsDeleted: 9,
     })
   })
+
+  it('accepts the migration 155 result that also reports created tombstones', async () => {
+    mocks.rpc.mockResolvedValue({
+      data: {
+        cutoff: '2026-05-26T12:00:00+00:00',
+        pilotInstitutionRequestsDeleted: 4,
+        teacherClassroomRequestsDeleted: 9,
+        requestTombstonesCreated: 13,
+      },
+      error: null,
+    })
+    const response = await GET(request())
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ requestTombstonesCreated: 13 })
+  })
+
+  it('still rejects an unexpected result field', async () => {
+    mocks.rpc.mockResolvedValue({
+      data: {
+        cutoff: '2026-05-26T12:00:00+00:00',
+        pilotInstitutionRequestsDeleted: 0,
+        teacherClassroomRequestsDeleted: 0,
+        requestTombstonesCreated: 0,
+        unexpected: true,
+      },
+      error: null,
+    })
+    expect((await GET(request())).status).toBe(500)
+  })
 })
