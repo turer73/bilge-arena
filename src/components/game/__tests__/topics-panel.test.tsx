@@ -34,10 +34,12 @@ describe('TopicsPanel', () => {
 
   test('eşik renkleri: başlanmamış konu nötr, diğerleri başarı düzeyine göre', () => {
     render(<TopicsPanel topics={TOPICS} />)
-    expect(screen.getByText('%85')).toHaveStyle({ color: 'var(--growth)' })
-    expect(screen.getByText('%50')).toHaveStyle({ color: 'var(--reward)' })
-    expect(screen.getByText('%20')).toHaveStyle({ color: 'var(--urgency)' })
-    expect(screen.getByText('%0')).toHaveStyle({ color: 'var(--app-text-muted)' })
+    // jsdom 31 getComputedStyle'da tanimsiz var()'i varsayilan renge cozuyor; bilesenin
+    // yazdigi satir ici rengi dogrudan okuyoruz.
+    expect(screen.getByText('%85').style.color).toBe('var(--growth)')
+    expect(screen.getByText('%50').style.color).toBe('var(--reward)')
+    expect(screen.getByText('%20').style.color).toBe('var(--urgency)')
+    expect(screen.getByText('%0').style.color).toBe('var(--app-text-muted)')
   })
 
   test('bar genişliği yüzdeye eşit', () => {
