@@ -59,7 +59,7 @@ Bu yüzden sıra: **önce boş seviye davranışı, sonra toplu indirme.** Zor s
 - Geçme koşulu: hatalı veya belirsiz bulunan soru kalmaması **ve** en az 5 öğrencinin 3'ünde paketin ortanca algılanan zorluğunun 4 veya üstü olması.
 - Aynı öğrencilere, seviyesi 4-5'ten 1-2'ye inecek 10 sorudan oluşan karışık bir liste de gösterilir. Çoğunluğun 3 veya üstü verdiği soru indirme listesinden çıkarılıp yeniden incelenir.
 - Beş kişi soru bazında istatistik için yetmez; bu aşama kaba yanlışları yakalar.
-- Uzaktan katılım için `/arena/pilot/tyt-zor` sayfası PDF'i ve sonuç formunu gösterir. Varsayılan kapalıdır; `TYT_HARD_PILOT_ENABLED=true`, `TYT_HARD_PILOT_PDF_URL` ve `TYT_HARD_PILOT_FORM_URL` (ikisi de https) ile açılır. Bağlantılar depoya yazılmaz. Davet uygulama içi bildirimle bu sayfaya yönlendirir, çünkü bildirim zili dış bağlantı açmaz.
+- Uzaktan katılım için `/arena/pilot/tyt-zor` sayfası soruların PDF bağlantısını ve site içi cevap formunu gösterir. Form her soru için cevap, süre, 1-5 zorluk, tahmin ve hatalı/belirsiz işaretini; sonda da kıyas sorularını alır. Cevaplar `tyt_hard_pilot_responses` tablosuna (migration 236) kullanıcı başına bir satır olarak `/api/pilot/tyt-zor` üzerinden yazılır; öğrenci yalnız kendi satırını okuyabilir. Sayfa varsayılan kapalıdır; `TYT_HARD_PILOT_ENABLED=true` ve https bir `TYT_HARD_PILOT_PDF_URL` ile açılır. Bağlantı depoya yazılmaz. Davet uygulama içi bildirimle bu sayfaya yönlendirir, çünkü bildirim zili dış bağlantı açmaz.
 
 ### B. Boş seviye davranışı (PR #768 ile canlıda)
 

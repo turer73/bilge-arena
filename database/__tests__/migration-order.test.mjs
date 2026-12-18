@@ -43,7 +43,13 @@ describe('repo migration manifesti', () => {
     expect(pending).toEqual([])
     const latestApplied = repo.migrations.filter((e) => e.status !== 'pending')
     // 230 (2026-10-30), 231 (2026-11-01), 232 ve 233 (2026-11-15), 234 (2026-11-16), 235 (2026-12-08) Supabase SQL Editor ile uygulandi: defter satiri yok, unrecorded.
-    expect(latestApplied.at(-1)).toMatchObject({ file:'235_question_difficulty_reclassification.sql',status:'unrecorded' })
+    expect(latestApplied.at(-2)).toMatchObject({ file:'235_question_difficulty_reclassification.sql',status:'unrecorded' })
+    // 236 (2026-12-18) Supabase MCP apply_migration ile uygulandi: defter satiri var.
+    expect(latestApplied.at(-1)).toMatchObject({
+      file: '236_tyt_hard_pilot_responses.sql',
+      status: 'ledger',
+      ledger: [{ version: '20261218142400', name: '236_tyt_hard_pilot_responses' }],
+    })
     expect(latestApplied.at(-1).ledger).toBeUndefined()
     latestApplied.pop()
     expect(latestApplied.at(-1)).toMatchObject({ file:'234_authority_publish_governed_tyt_outcomes.sql',status:'unrecorded' })
