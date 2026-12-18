@@ -8432,6 +8432,36 @@ export type Database = {
           },
         ]
       }
+      tyt_hard_pilot_responses: {
+        Row: {
+          answers: Json
+          created_at: string
+          feedback: Json
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          answers: Json
+          created_at?: string
+          feedback?: Json
+          user_id: string
+        }
+        Update: {
+          answers?: Json
+          created_at?: string
+          feedback?: Json
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tyt_hard_pilot_responses_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tyt_social_policy_capabilities: {
         Row: {
           activated_at: string
