@@ -7,6 +7,9 @@ const resultSchema = z.object({
   cutoff: z.string().datetime({ offset: true }),
   pilotInstitutionRequestsDeleted: z.number().int().nonnegative(),
   teacherClassroomRequestsDeleted: z.number().int().nonnegative(),
+  // Migration 155 bu alanı ekledi; strict şema onu tanımadığı için iş her gece
+  // silmeyi yapıp 500 dönüyordu. 152 sürümü (alan yok) de geçerli kalsın.
+  requestTombstonesCreated: z.number().int().nonnegative().optional(),
 }).strict()
 
 function noStore(body: unknown, status = 200) {
