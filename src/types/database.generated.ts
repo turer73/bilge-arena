@@ -8434,22 +8434,22 @@ export type Database = {
       }
       tyt_hard_pilot_responses: {
         Row: {
-          answers: Json
+          answers: NonNullable<Json>
           created_at: string
-          feedback: Json
+          feedback: NonNullable<Json>
           user_id: string
         }
         ComputedFields: never
         Insert: {
-          answers: Json
+          answers: NonNullable<Json>
           created_at?: string
-          feedback?: Json
+          feedback?: NonNullable<Json>
           user_id: string
         }
         Update: {
-          answers?: Json
+          answers?: NonNullable<Json>
           created_at?: string
-          feedback?: Json
+          feedback?: NonNullable<Json>
           user_id?: string
         }
         Relationships: [
