@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { sendEmail } from '@/lib/email/send'
+import { unsubscribeUrl } from '@/lib/email/unsubscribe'
 import { createServiceRoleClient } from '@/lib/supabase/service-role'
 import { escapeHtml } from '@/lib/utils/security'
 import { withCronMonitor } from '@/lib/observability/cron-monitor'
@@ -60,12 +61,14 @@ async function sendWeeklyDigest(req: Request) {
   const targetIds = activeIds.slice(0, MAX_EMAILS_PER_RUN)
 
   // Batch: profilleri ve XP'leri tek seferde cek (N+1 onleme).
-  // Hesabini silenlere (deleted_at) email gitmez.
+  // Hesabini silenlere (deleted_at) ve haftalik emaili kapatanlara
+  // (notifications = false, bkz. /e-posta-tercihi) email gitmez.
   const [profilesResult, xpResult] = await Promise.all([
     supabase.from('profiles')
       .select('id, display_name, total_xp, current_streak')
       .in('id', targetIds)
-      .is('deleted_at', null),
+      .is('deleted_at', null)
+      .eq('notifications', true),
     supabase.from('xp_log')
       .select('user_id, amount')
       .in('user_id', targetIds)
@@ -95,6 +98,14 @@ async function sendWeeklyDigest(req: Request) {
     const email = userData.user.email
     if (!email) continue
 
+    // Kapatma baglantisi uretilemiyorsa email gitmez.
+    const optOutUrl = unsubscribeUrl(profile.id)
+    if (!optOutUrl) {
+      console.error(`[Digest] ${profile.id} kapatma baglantisi uretilemedi`)
+      failedCount++
+      continue
+    }
+
     const weeklyXP = xpTotals.get(profile.id) || 0
     const name = escapeHtml(profile.display_name || 'Arenaci')
 
@@ -107,6 +118,7 @@ async function sendWeeklyDigest(req: Request) {
         totalXP: profile.total_xp || 0,
         streak: profile.current_streak || 0,
         sessions: sessionCounts.get(profile.id) || 0,
+        optOutUrl,
       }),
       template: 'weekly_digest',
       userId: profile.id,
@@ -139,6 +151,7 @@ function buildDigestHTML(data: {
   totalXP: number
   streak: number
   sessions: number
+  optOutUrl: string
 }) {
   return `
 <!DOCTYPE html>
@@ -179,7 +192,7 @@ function buildDigestHTML(data: {
       </a>
     </div>
     <p style="text-align:center;color:#565E6C;font-size:11px;margin-top:32px;">
-      Bu emaili almak istemiyorsan profil ayarlarindan kapatabilirsin.
+      Bu e-postayı almak istemiyorsan <a href="${data.optOutUrl}" style="color:#8892A4;text-decoration:underline;">buradan kapatabilirsin</a>.
     </p>
   </div>
 </body>

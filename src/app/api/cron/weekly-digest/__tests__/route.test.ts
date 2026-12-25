@@ -37,7 +37,7 @@ vi.mock('resend', () => ({
  */
 const COLUMNS = {
   game_sessions: ['user_id', 'status', 'completed_at'],
-  profiles: ['id', 'display_name', 'total_xp', 'current_streak', 'deleted_at'],
+  profiles: ['id', 'display_name', 'total_xp', 'current_streak', 'deleted_at', 'notifications'],
   xp_log: ['user_id', 'amount', 'created_at'],
 } satisfies {
   game_sessions: ReadonlyArray<keyof Tables['game_sessions']['Row']>
@@ -93,6 +93,7 @@ vi.mock('@/lib/supabase/service-role', () => ({
   createServiceRoleClient: () => ({ from: fakeQuery, auth: { admin: { getUserById } } }),
 }))
 
+import { unsubscribeUrl } from '@/lib/email/unsubscribe'
 import { GET } from '../route'
 
 const NOW = new Date('2026-12-28T09:00:00.000Z')
@@ -100,7 +101,7 @@ const daysAgo = (days: number) => new Date(NOW.getTime() - days * 24 * 60 * 60 *
 
 const session = (user_id: string, completed_at: string | null, status = 'completed') => ({ user_id, status, completed_at })
 const profile = (id: string, overrides: Row = {}) => ({
-  id, display_name: `Ogrenci ${id}`, total_xp: 500, current_streak: 3, deleted_at: null, ...overrides,
+  id, display_name: `Ogrenci ${id}`, total_xp: 500, current_streak: 3, deleted_at: null, notifications: true, ...overrides,
 })
 
 function run(auth: string | null = 'Bearer test-secret-123') {
@@ -153,17 +154,19 @@ describe('GET /api/cron/weekly-digest', () => {
     expect(message.to).toBe('u1@example.com')
     expect(message.subject).toBe('Ogrenci u1, bu hafta 65 XP kazandin!')
     expect(message.html).toMatch(/Oynanan Oyun<\/td>\s*<td[^>]*>2<\/td>/)
+    expect(message.html).toContain(`href="${unsubscribeUrl('u1')}"`)
     expect(options).toEqual({ headers: { 'Idempotency-Key': 'weekly-digest/2026-12-28/u1' } })
     expect(captureMessage).not.toHaveBeenCalled()
   })
 
-  it('skips old sessions, unfinished sessions and deleted accounts', async () => {
+  it('skips old sessions, unfinished sessions, deleted accounts and users who opted out', async () => {
     db.rows.game_sessions.push(
       session('old', daysAgo(8)),
       session('unfinished', null, 'active'),
       session('deleted', daysAgo(1)),
+      session('opted-out', daysAgo(1)),
     )
-    db.rows.profiles.push(profile('old'), profile('unfinished'), profile('deleted', { deleted_at: daysAgo(1) }))
+    db.rows.profiles.push(profile('old'), profile('unfinished'), profile('deleted', { deleted_at: daysAgo(1) }), profile('opted-out', { notifications: false }))
 
     const res = await run()
 
