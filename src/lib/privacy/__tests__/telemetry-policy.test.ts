@@ -24,6 +24,7 @@ describe('sensitive workspace telemetry policy', () => {
     '/api/institution/workspace',
     '/api/teacher/classrooms/abc',
     '/arena/pilot/tyt-zor',
+    '/e-posta-tercihi?t=imzali-baglanti',
     '/arena/tani/sosyal-hazirlik',
     '/api/study/tyt-social-preparation',
     '/arena/tani/%73osyal-hazirlik?range=private',
