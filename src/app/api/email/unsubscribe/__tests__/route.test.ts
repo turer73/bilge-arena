@@ -70,10 +70,11 @@ describe('POST /api/email/unsubscribe', () => {
     expect(res.headers.get('Location')).toBe(`/e-posta-tercihi?t=${token}&hata=1`)
   })
 
-  it('returns 429 over the rate limit', async () => {
+  it('shows the page warning instead of raw JSON over the rate limit', async () => {
     check.mockResolvedValue({ success: false, retryAfter: 30 })
     const res = await post({ t: token, secim: 'kapat' })
-    expect(res.status).toBe(429)
+    expect(res.status).toBe(303)
+    expect(res.headers.get('Location')).toBe(`/e-posta-tercihi?t=${token}&hata=1`)
     expect(update).not.toHaveBeenCalled()
   })
 })

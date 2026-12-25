@@ -1,4 +1,3 @@
-import { NextResponse } from 'next/server'
 import { createServiceRoleClient } from '@/lib/supabase/service-role'
 import { EMAIL_PREFERENCE_PATH, verifyUnsubscribeToken } from '@/lib/email/unsubscribe'
 import { createRateLimiter } from '@/lib/utils/rate-limit'
@@ -21,14 +20,6 @@ function backToPage(query = '') {
  * GET ile kapatmak kullanıcının haberi olmadan tercihi değiştirirdi.
  */
 export async function POST(request: Request) {
-  const rl = await ipLimiter.check(getClientIp(request.headers))
-  if (!rl.success) {
-    return NextResponse.json(
-      { error: 'Çok fazla istek' },
-      { status: 429, headers: { 'Retry-After': String(rl.retryAfter ?? 60) } },
-    )
-  }
-
   let form: FormData
   try {
     form = await request.formData()
@@ -40,6 +31,10 @@ export async function POST(request: Request) {
   const choice = form.get('secim')
   const userId = verifyUnsubscribeToken(token)
   if (!userId || (choice !== 'kapat' && choice !== 'ac')) return backToPage()
+
+  // Düz form gönderimi: sınır aşımında ham JSON yerine sayfadaki uyarı görünsün.
+  const rl = await ipLimiter.check(getClientIp(request.headers))
+  if (!rl.success) return backToPage(`?t=${token}&hata=1`)
 
   const { data, error } = await createServiceRoleClient()
     .from('profiles')
