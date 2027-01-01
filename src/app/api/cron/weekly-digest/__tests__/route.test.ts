@@ -36,9 +36,9 @@ vi.mock('resend', () => ({
  * eklenemez, sorguda kullanilirsa da Postgres gibi 42703 doner.
  */
 const COLUMNS = {
-  game_sessions: ['user_id', 'status', 'completed_at'],
+  game_sessions: ['id', 'user_id', 'status', 'completed_at'],
   profiles: ['id', 'display_name', 'total_xp', 'current_streak', 'deleted_at', 'notifications'],
-  xp_log: ['user_id', 'amount', 'created_at'],
+  xp_log: ['id', 'user_id', 'amount', 'created_at'],
 } satisfies {
   game_sessions: ReadonlyArray<keyof Tables['game_sessions']['Row']>
   profiles: ReadonlyArray<keyof Tables['profiles']['Row']>
@@ -52,11 +52,14 @@ interface FakeQuery {
   is: (column: string, value: null) => FakeQuery
   in: (column: string, values: unknown[]) => FakeQuery
   gte: (column: string, value: string) => FakeQuery
+  order: (column: string) => FakeQuery
+  range: (from: number, to: number) => FakeQuery
   then: (resolve: (result: QueryResult) => unknown) => Promise<unknown>
 }
 
 function fakeQuery(table: keyof typeof COLUMNS): FakeQuery {
   const used: string[] = []
+  let [first, last] = [0, Infinity]
   const filters: Array<(row: Row) => boolean> = []
   const where = (column: string, test: (value: unknown) => boolean): FakeQuery => {
     used.push(column)
@@ -73,7 +76,8 @@ function fakeQuery(table: keyof typeof COLUMNS): FakeQuery {
       return { data: null, error: { code: '42703', message: `column ${table}.${unknown} does not exist` } }
     }
     const rows = (db.rows[table] ?? []).filter((row) => filters.every((test) => test(row)))
-    return { data: rows, error: null }
+    // PostgREST gibi: aralik istense de tek yanitta en fazla 1000 satir.
+    return { data: rows.slice(first, Math.min(last + 1, first + 1000)), error: null }
   }
   const query: FakeQuery = {
     select: (columns) => {
@@ -84,6 +88,15 @@ function fakeQuery(table: keyof typeof COLUMNS): FakeQuery {
     is: (column, value) => where(column, (v) => (v ?? null) === value),
     in: (column, values) => where(column, (v) => values.includes(v)),
     gte: (column, value) => where(column, (v) => typeof v === 'string' && v >= value),
+    order: (column) => {
+      used.push(column)
+      return query
+    },
+    range: (from, to) => {
+      first = from
+      last = to
+      return query
+    },
     then: (resolve) => Promise.resolve(run()).then(resolve),
   }
   return query
@@ -210,6 +223,36 @@ describe('GET /api/cron/weekly-digest', () => {
     const res = await run()
     expect(res.status).toBe(500)
     expect(await res.json()).toEqual({ sent: 0, failed: 1, overLimit: 0 })
+  })
+
+  it('counts sessions and XP beyond the 1000-row response limit', async () => {
+    db.rows.game_sessions = [
+      ...Array.from({ length: 1000 }, () => session('busy', daysAgo(1))),
+      session('u1', daysAgo(1)), session('u1', daysAgo(2)),
+    ]
+    db.rows.profiles.push(profile('busy'))
+    db.rows.xp_log = [
+      ...Array.from({ length: 1000 }, () => ({ user_id: 'busy', amount: 1, created_at: daysAgo(1) })),
+      { user_id: 'u1', amount: 65, created_at: daysAgo(1) },
+    ]
+
+    const res = await run()
+
+    expect(await res.json()).toEqual({ sent: 2, failed: 0, overLimit: 0 })
+    const message = emailSend.mock.calls.map(([sent]) => sent).find((sent) => sent.to === 'u1@example.com')
+    expect(message.subject).toBe('Ogrenci u1, bu hafta 65 XP kazandin!')
+    expect(message.html).toMatch(/Oynanan Oyun<\/td>\s*<td[^>]*>2<\/td>/)
+  })
+
+  it('does not let users who opted out take up the 50 email slots', async () => {
+    const optedOut = Array.from({ length: 50 }, (_, i) => `closed-${i}`)
+    db.rows.game_sessions = [...optedOut, 'u1', 'u2'].map((id) => session(id, daysAgo(1)))
+    db.rows.profiles = [...optedOut.map((id) => profile(id, { notifications: false })), profile('u1'), profile('u2')]
+
+    const res = await run()
+
+    expect(await res.json()).toEqual({ sent: 2, failed: 0, overLimit: 0 })
+    expect(recipients()).toEqual(['u1@example.com', 'u2@example.com'])
   })
 
   it('stops at 50 emails and reports how many users were left out', async () => {

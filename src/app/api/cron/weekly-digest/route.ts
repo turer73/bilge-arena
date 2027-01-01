@@ -7,6 +7,8 @@ import { withCronMonitor } from '@/lib/observability/cron-monitor'
 
 const CRON_SECRET = process.env.CRON_SECRET
 const MAX_EMAILS_PER_RUN = 50
+/** PostgREST tek yanitta en fazla bu kadar satir dondurur. */
+const PAGE_SIZE = 1000
 
 /**
  * GET /api/cron/weekly-digest
@@ -40,16 +42,18 @@ async function sendWeeklyDigest(req: Request) {
 
   // Son 7 gunde test bitirenler. game_sessions tablosunda created_at yok;
   // zaman kolonlari started_at ve completed_at.
-  const { data: sessions, error: sessionsError } = await supabase
+  const sessions = await readAllRows((from, to) => supabase
     .from('game_sessions')
     .select('user_id')
     .eq('status', 'completed')
     .gte('completed_at', oneWeekAgo)
+    .order('id')
+    .range(from, to))
 
-  if (sessionsError) return queryFailed('game_sessions', sessionsError)
+  if (sessions.error) return queryFailed('game_sessions', sessions.error)
 
   const sessionCounts = new Map<string, number>()
-  for (const s of sessions) {
+  for (const s of sessions.rows) {
     sessionCounts.set(s.user_id, (sessionCounts.get(s.user_id) || 0) + 1)
   }
 
@@ -58,28 +62,39 @@ async function sendWeeklyDigest(req: Request) {
   }
 
   const activeIds = Array.from(sessionCounts.keys())
-  const targetIds = activeIds.slice(0, MAX_EMAILS_PER_RUN)
 
-  // Batch: profilleri ve XP'leri tek seferde cek (N+1 onleme).
   // Hesabini silenlere (deleted_at) ve haftalik emaili kapatanlara
-  // (notifications = false, bkz. /e-posta-tercihi) email gitmez.
-  const [profilesResult, xpResult] = await Promise.all([
-    supabase.from('profiles')
+  // (notifications = false, bkz. /e-posta-tercihi) email gitmez. Sinir bu
+  // elemeden sonra uygulanir; kapatanlar baskasinin yerini tutmaz.
+  const eligible = []
+  let checkedCount = 0
+  while (checkedCount < activeIds.length && eligible.length < MAX_EMAILS_PER_RUN) {
+    const batch = activeIds.slice(checkedCount, checkedCount + MAX_EMAILS_PER_RUN)
+    const { data, error } = await supabase.from('profiles')
       .select('id, display_name, total_xp, current_streak')
-      .in('id', targetIds)
+      .in('id', batch)
       .is('deleted_at', null)
-      .eq('notifications', true),
-    supabase.from('xp_log')
-      .select('user_id, amount')
-      .in('user_id', targetIds)
-      .gte('created_at', oneWeekAgo),
-  ])
+      .eq('notifications', true)
+    if (error) return queryFailed('profiles', error)
+    eligible.push(...data)
+    checkedCount += batch.length
+  }
+  const recipients = eligible.slice(0, MAX_EMAILS_PER_RUN)
+  const overLimit = activeIds.length - checkedCount + eligible.length - recipients.length
 
-  if (profilesResult.error) return queryFailed('profiles', profilesResult.error)
-  if (xpResult.error) return queryFailed('xp_log', xpResult.error)
+  // XP'ler kullanici basina degil, toplu okunur (N+1 onleme).
+  const xp = await readAllRows((from, to) => supabase
+    .from('xp_log')
+    .select('user_id, amount')
+    .in('user_id', recipients.map((profile) => profile.id))
+    .gte('created_at', oneWeekAgo)
+    .order('id')
+    .range(from, to))
+
+  if (xp.error) return queryFailed('xp_log', xp.error)
 
   const xpTotals = new Map<string, number>()
-  for (const x of xpResult.data) {
+  for (const x of xp.rows) {
     xpTotals.set(x.user_id, (xpTotals.get(x.user_id) || 0) + (x.amount || 0))
   }
 
@@ -87,7 +102,7 @@ async function sendWeeklyDigest(req: Request) {
   let sentCount = 0
   let failedCount = 0
 
-  for (const profile of profilesResult.data) {
+  for (const profile of recipients) {
     // listUsers() yalniz ilk 50 kullaniciyi dondurur; hedefler tek tek okunur.
     const { data: userData, error: userError } = await supabase.auth.admin.getUserById(profile.id)
     if (userError || !userData.user) {
@@ -135,12 +150,28 @@ async function sendWeeklyDigest(req: Request) {
   }
 
   return NextResponse.json(
-    { sent: sentCount, failed: failedCount, overLimit: activeIds.length - targetIds.length },
+    { sent: sentCount, failed: failedCount, overLimit },
     { status: failedCount > 0 ? 500 : 200 },
   )
 }
 
-function queryFailed(table: string, error: { code: string; message: string }) {
+type QueryError = { code: string; message: string }
+
+/** Satir siniri hata vermeden yaniti keser; son sayfaya kadar okur. */
+async function readAllRows<T>(
+  readPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: QueryError | null }>,
+): Promise<{ rows: T[]; error: QueryError | null }> {
+  const rows: T[] = []
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await readPage(from, from + PAGE_SIZE - 1)
+    if (error) return { rows, error }
+    const page = data ?? []
+    rows.push(...page)
+    if (page.length < PAGE_SIZE) return { rows, error: null }
+  }
+}
+
+function queryFailed(table: string, error: QueryError) {
   console.error(`[Digest] ${table} sorgusu basarisiz:`, error.code, error.message)
   return NextResponse.json({ error: `${table} sorgusu basarisiz` }, { status: 500 })
 }
