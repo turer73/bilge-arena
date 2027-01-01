@@ -67,7 +67,7 @@ describe('GET /api/quiz-limit', () => {
   it('returns unlimited for premium users', async () => {
     mockGetUser.mockResolvedValue({ data: { user: { id: 'u1' } } })
     mockProfileSingle.mockResolvedValue({
-      data: { is_premium: true, premium_until: '2027-01-01T00:00:00.000Z' },
+      data: { is_premium: true, premium_until: '2099-01-01T00:00:00.000Z' },
     })
 
     const res = await GET()
