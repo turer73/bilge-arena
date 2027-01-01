@@ -1,16 +1,21 @@
 import { NextResponse } from 'next/server'
-import { Resend } from 'resend'
+import { sendEmail } from '@/lib/email/send'
+import { unsubscribeUrl } from '@/lib/email/unsubscribe'
 import { createServiceRoleClient } from '@/lib/supabase/service-role'
 import { escapeHtml } from '@/lib/utils/security'
 import { withCronMonitor } from '@/lib/observability/cron-monitor'
 
 const CRON_SECRET = process.env.CRON_SECRET
-const resendKey = process.env.RESEND_API_KEY
+const MAX_EMAILS_PER_RUN = 50
 
 /**
  * GET /api/cron/weekly-digest
- * Haftalik ozet email gonderir. Vercel Cron tarafindan tetiklenir.
+ * Haftalik ozet email gonderir. Vercel Cron tarafindan tetiklenir
+ * (pazartesi 09:00 UTC, TR 12:00).
  * Guvenlik: CRON_SECRET header'i gerekli.
+ *
+ * Sorgu ya da gonderim hatasi 500 doner; withCronMonitor bunu Sentry'ye
+ * bildirir. Hata "aktif kullanici yok" gibi gorunmemeli.
  */
 async function sendWeeklyDigest(req: Request) {
   // Cron guvenlik kontrolu — CRON_SECRET zorunlu
@@ -22,98 +27,122 @@ async function sendWeeklyDigest(req: Request) {
     return NextResponse.json({ error: 'Yetkisiz' }, { status: 401 })
   }
 
-  if (!resendKey) {
+  if (!process.env.RESEND_API_KEY) {
     return NextResponse.json({ error: 'RESEND_API_KEY ayarlanmamis' }, { status: 500 })
   }
 
-  const resend = new Resend(resendKey)
-  // Mig 049 prereq: cron user context'siz, hep service-role. auth.admin.listUsers()
-  // zaten service-role gerektiriyor.
+  // Mig 049 prereq: cron user context'siz, hep service-role. auth.admin
+  // cagrilari zaten service-role gerektiriyor.
   const supabase = createServiceRoleClient()
 
-  // Son 7 gunde aktif kullanicilari bul
-  const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+  const now = new Date()
+  const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString()
 
-  const { data: activeUsers } = await supabase
+  // Son 7 gunde test bitirenler. game_sessions tablosunda created_at yok;
+  // zaman kolonlari started_at ve completed_at.
+  const { data: sessions, error: sessionsError } = await supabase
     .from('game_sessions')
     .select('user_id')
-    .gte('created_at', oneWeekAgo)
     .eq('status', 'completed')
+    .gte('completed_at', oneWeekAgo)
 
-  if (!activeUsers || activeUsers.length === 0) {
+  if (sessionsError) return queryFailed('game_sessions', sessionsError)
+
+  const sessionCounts = new Map<string, number>()
+  for (const s of sessions) {
+    sessionCounts.set(s.user_id, (sessionCounts.get(s.user_id) || 0) + 1)
+  }
+
+  if (sessionCounts.size === 0) {
     return NextResponse.json({ sent: 0, message: 'Aktif kullanici yok' })
   }
 
-  // Benzersiz user_id'ler
-  const userIds = Array.from(new Set(activeUsers.map(u => u.user_id)))
+  const activeIds = Array.from(sessionCounts.keys())
+  const targetIds = activeIds.slice(0, MAX_EMAILS_PER_RUN)
 
-  // Kullanici profilleri ve email'leri
-  const { data: users } = await supabase.auth.admin.listUsers()
-  const emailMap = new Map<string, string>()
-  users?.users?.forEach(u => {
-    if (u.email) emailMap.set(u.id, u.email)
-  })
-
-  const targetIds = userIds.slice(0, 50) // Max 50 email/cron
-
-  // Batch: tum profilleri, session sayilarini ve XP'leri tek seferde cek (N+1 onleme)
-  const [profilesResult, sessionsResult, xpResult] = await Promise.all([
+  // Batch: profilleri ve XP'leri tek seferde cek (N+1 onleme).
+  // Hesabini silenlere (deleted_at) ve haftalik emaili kapatanlara
+  // (notifications = false, bkz. /e-posta-tercihi) email gitmez.
+  const [profilesResult, xpResult] = await Promise.all([
     supabase.from('profiles')
       .select('id, display_name, total_xp, current_streak')
-      .in('id', targetIds),
-    supabase.from('game_sessions')
-      .select('user_id')
-      .in('user_id', targetIds)
-      .eq('status', 'completed')
-      .gte('created_at', oneWeekAgo),
+      .in('id', targetIds)
+      .is('deleted_at', null)
+      .eq('notifications', true),
     supabase.from('xp_log')
       .select('user_id, amount')
       .in('user_id', targetIds)
       .gte('created_at', oneWeekAgo),
   ])
 
-  const profileMap = new Map(
-    (profilesResult.data || []).map(p => [p.id, p])
-  )
-  const sessionCounts = new Map<string, number>()
-  for (const s of sessionsResult.data || []) {
-    sessionCounts.set(s.user_id, (sessionCounts.get(s.user_id) || 0) + 1)
-  }
+  if (profilesResult.error) return queryFailed('profiles', profilesResult.error)
+  if (xpResult.error) return queryFailed('xp_log', xpResult.error)
+
   const xpTotals = new Map<string, number>()
-  for (const x of xpResult.data || []) {
+  for (const x of xpResult.data) {
     xpTotals.set(x.user_id, (xpTotals.get(x.user_id) || 0) + (x.amount || 0))
   }
 
+  const runDate = now.toISOString().slice(0, 10)
   let sentCount = 0
+  let failedCount = 0
 
-  for (const userId of targetIds) {
-    const email = emailMap.get(userId)
+  for (const profile of profilesResult.data) {
+    // listUsers() yalniz ilk 50 kullaniciyi dondurur; hedefler tek tek okunur.
+    const { data: userData, error: userError } = await supabase.auth.admin.getUserById(profile.id)
+    if (userError || !userData.user) {
+      console.error(`[Digest] ${profile.id} email adresi okunamadi:`, userError?.message)
+      failedCount++
+      continue
+    }
+    const email = userData.user.email
     if (!email) continue
 
-    const profile = profileMap.get(userId)
-    const weeklyXP = xpTotals.get(userId) || 0
-    const name = escapeHtml(profile?.display_name || 'Arenaci')
+    // Kapatma baglantisi uretilemiyorsa email gitmez.
+    const optOutUrl = unsubscribeUrl(profile.id)
+    if (!optOutUrl) {
+      console.error(`[Digest] ${profile.id} kapatma baglantisi uretilemedi`)
+      failedCount++
+      continue
+    }
 
-    try {
-      await resend.emails.send({
-        from: 'Bilge Arena <bildirim@bilgearena.com>',
-        to: email,
-        subject: `${name}, bu hafta ${weeklyXP} XP kazandin!`,
-        html: buildDigestHTML({
-          name,
-          weeklyXP,
-          totalXP: profile?.total_xp || 0,
-          streak: profile?.current_streak || 0,
-          sessions: sessionCounts.get(userId) || 0,
-        }),
-      })
+    const weeklyXP = xpTotals.get(profile.id) || 0
+    const name = escapeHtml(profile.display_name || 'Arenaci')
+
+    const result = await sendEmail({
+      to: email,
+      subject: `${name}, bu hafta ${weeklyXP} XP kazandin!`,
+      html: buildDigestHTML({
+        name,
+        weeklyXP,
+        totalXP: profile.total_xp || 0,
+        streak: profile.current_streak || 0,
+        sessions: sessionCounts.get(profile.id) || 0,
+        optOutUrl,
+      }),
+      template: 'weekly_digest',
+      userId: profile.id,
+      // Vercel ayni cron'u iki kez tetikleyebilir; ikinci email gitmesin.
+      idempotencyKey: `weekly-digest/${runDate}/${profile.id}`,
+    })
+
+    if (result.ok) {
       sentCount++
-    } catch (err) {
-      console.error(`[Digest] ${email} gonderilemedi:`, err)
+    } else {
+      console.error(`[Digest] ${profile.id} gonderilemedi:`, result.error)
+      failedCount++
     }
   }
 
-  return NextResponse.json({ sent: sentCount })
+  return NextResponse.json(
+    { sent: sentCount, failed: failedCount, overLimit: activeIds.length - targetIds.length },
+    { status: failedCount > 0 ? 500 : 200 },
+  )
+}
+
+function queryFailed(table: string, error: { code: string; message: string }) {
+  console.error(`[Digest] ${table} sorgusu basarisiz:`, error.code, error.message)
+  return NextResponse.json({ error: `${table} sorgusu basarisiz` }, { status: 500 })
 }
 
 function buildDigestHTML(data: {
@@ -122,6 +151,7 @@ function buildDigestHTML(data: {
   totalXP: number
   streak: number
   sessions: number
+  optOutUrl: string
 }) {
   return `
 <!DOCTYPE html>
@@ -162,7 +192,7 @@ function buildDigestHTML(data: {
       </a>
     </div>
     <p style="text-align:center;color:#565E6C;font-size:11px;margin-top:32px;">
-      Bu emaili almak istemiyorsan profil ayarlarindan kapatabilirsin.
+      Bu e-postayı almak istemiyorsan <a href="${data.optOutUrl}" style="color:#8892A4;text-decoration:underline;">buradan kapatabilirsin</a>.
     </p>
   </div>
 </body>

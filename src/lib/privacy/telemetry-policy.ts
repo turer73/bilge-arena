@@ -7,6 +7,7 @@ const SENSITIVE_WORKSPACE_PREFIXES = [
   '/api/study/tyt-social-preparation',
   '/arena/olcum',
   '/arena/pilot',
+  '/e-posta-tercihi',
   '/api/study/measurement',
   '/api/admin',
   '/api/institution',
