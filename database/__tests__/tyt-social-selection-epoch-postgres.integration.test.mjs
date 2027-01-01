@@ -31,7 +31,16 @@ const fixturePath = join(
   'fixtures',
   'tyt-social-selection-epoch-postgres16.sql',
 )
-const migration = (name) => readFileSync(join(migrationRoot, name), 'utf8')
+const migrationFile = (name) => readFileSync(join(migrationRoot, name), 'utf8')
+// 205 tohumlar: tyt-social-2026-v1 [2026-01-01, 2027-01-01). Testler current_date ile kosar; sure dolunca
+// 206 "released-policy-missing" ile durur. Yalniz test kopyasinda bitis ileri alinir, migration degismez.
+const migration = (name) => {
+  const text = migrationFile(name)
+  if (name !== '205_tyt_social_candidate_policy_foundation.sql') return text
+  const parts = text.split("DATE '2027-01-01'")
+  if (parts.length !== 3) throw new Error('205 policy expiry seed changed; update the test clock seam')
+  return parts.join("DATE '2099-01-01'")
+}
 const { Client } = pg
 const POLICY = 'tyt-social-2026-v1'
 const MIGRATIONS = [
